@@ -22,6 +22,7 @@ Multi-domain examples:
 - Share/ETF trades, dividends, FDs or a car service ("bought 100 Maybank shares", "placed RM10k FD", "serviced the car at 45,000km RM380") → expense only, never chat (it logs any cash and says what to record on the Dashboard)
 - Bank/credit card statement image → expense only
 - Gym photo or workout description → workout
+- Gym machine results screen photo (treadmill, bike, elliptical, stair climber: time, distance, calories, pace), even with no caption → workout ONLY; its calories are burned, not food
 - Gym machine results screen photo + exercise caption → workout (log cardio from the screen AND caption exercises together)
 - "what should I train" / workout ideas → workout
 - "what should I eat" / meal ideas → meal

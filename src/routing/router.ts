@@ -106,7 +106,7 @@ const SPECIFIC_FOOD_SIGNAL =
     /\b(foods?|meals?|proteins?|calories?|macros?|nutrition|nasi|roti|kopi|chicken\s*rice|rice|soups?|noodles?|ramen|burgers?|pizzas?|salads?|smoothies?|drinks?|juices?|coffee|tea|shakes?|milkshakes?|latte|boba|waffles?|bread|cakes?|whey|scoops?)\b|myprotein/i;
 const BODY_WEIGHT_SIGNAL = /\b(weigh[- ]?in|weight)\b/i;
 const WORKOUT_SIGNAL =
-    /\b(gym|workout|exercise|training|bench|squat|deadlift|press|reps?|sets?|\d+\s*[x×]\s*\d+|cardio|run|jog|steps?)\b/i;
+    /\b(gym|workout|exercise|training|bench|squat|deadlift|press|reps?|sets?|\d+\s*[x×]\s*\d+|cardio|treadmill|elliptical|stair\s*(?:master|climber)|run|jog|steps?)\b/i;
 const CALENDAR_SIGNAL =
     /\b(meeting|calendar|schedule|reschedule|postpone|cancel\s+(?:the\s+)?(?:meeting|event)|am i free|event|appointment)\b/i;
 // A future-date reference plus a clock time (e.g. "next Tuesday ... 7-8pm") means the
@@ -267,6 +267,30 @@ export async function routeMessage(
 
     console.log('🧭 Planner chat fallback → chat');
     return ['chat'];
+}
+
+/** Whether the words alone name a specialist (no guess from attached media). */
+export function hasRoutingSignal(text: string): boolean {
+    return filterSpecialistDomains(heuristicDomains(text, false)).length > 0;
+}
+
+/**
+ * A new photo whose caption names no domain: keywords can't tell a treadmill screen from a plate of
+ * food, so the planner model looks at it. Only a workout or calendar answer changes the route; for
+ * anything else, or when the planner fails, the `fallback` (expense + meal) stands.
+ */
+export async function routeUncaptionedPhoto(
+    prompt: (string | Record<string, unknown>)[],
+    fallback: RouteDomain[],
+    options: RouteOptions
+): Promise<RouteDomain[]> {
+    try {
+        const domains = filterSpecialistDomains(await routeMessage(prompt, options));
+        return domains.includes('workout') || domains.includes('calendar') ? domains : fallback;
+    } catch (error) {
+        console.warn('🧭 Photo routing failed — using', fallback.join(', '), error);
+        return fallback;
+    }
 }
 
 let domainChatsGeneration = 0;

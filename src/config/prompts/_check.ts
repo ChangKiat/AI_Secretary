@@ -6,7 +6,7 @@ import { buildPlannerInstruction, buildDomainInstruction, SpecialistDomain } fro
 import { basePrompt } from './base';
 import { getDomainDeclarations, getPlannerDeclarations, routeRequestDeclaration } from '../../tools/tools';
 import { getExpenseCategoryNames } from '../expenseCategories';
-import { routeByHeuristics } from '../../routing/router';
+import { hasRoutingSignal, routeByHeuristics } from '../../routing/router';
 import { formatCalendarEventReply } from '../../services/calendarService';
 
 const DOMAINS: SpecialistDomain[] = ['expense', 'meal', 'calendar', 'workout'];
@@ -112,6 +112,15 @@ assert(
 assert(
     planner.includes('machine results') || planner.includes('machine screen'),
     'planner must route machine screen + caption to workout'
+);
+
+assert(
+    workoutDomainPrompt.includes('MACHINE SCREEN ALONE') && planner.includes('even with no caption'),
+    'a machine results screen must be logged as a workout without a caption'
+);
+assert(
+    !hasRoutingSignal('') && !hasRoutingSignal('log this') && hasRoutingSignal('Help me log workout'),
+    'only captions that name a domain may skip looking at the photo'
 );
 
 const calendarTools = namesByDomain.calendar;

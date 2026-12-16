@@ -45,6 +45,8 @@ import { parseMaxPx, resizeForGemini } from './utils/imageForGemini';
 import {
     routeMessage,
     routeByHeuristics,
+    routeUncaptionedPhoto,
+    hasRoutingSignal,
     breaksAwaitingPin,
     getOrCreateSession,
     getOrCreateDomainChat,
@@ -62,7 +64,7 @@ import {
     SUGGEST_WORKOUT_BUTTON,
     SUGGEST_WORKOUT_REQUEST,
 } from './quickLog';
-import { klIsoDate } from './utils/klDate';
+import { klIsoDate, klIsoDateOf } from './utils/klDate';
 
 const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN!);
 const MY_CHAT_ID = process.env.MY_TELEGRAM_CHAT_ID!;
@@ -226,6 +228,45 @@ function getReplyToMessage(ctx: import('telegraf').Context): { text: string; fro
     const replied = msg.reply_to_message;
     if ('text' in replied && replied.text) return { text: replied.text, fromBot: replied.from?.is_bot === true };
     return undefined;
+}
+
+interface RepliedPhoto {
+    fileId: string;
+    mimeType: string;
+    caption?: string;
+    /** Day the photo was sent (Malaysia), so a late "log this" lands on the right date. */
+    sentDate: string;
+}
+
+/** The photo (or image file) a text message replies to: Telegram sends only the text's own content. */
+function getRepliedPhoto(replied: object | undefined): RepliedPhoto | undefined {
+    const msg = replied as
+        | {
+              date: number;
+              caption?: string;
+              photo?: { file_id: string }[];
+              document?: { file_id: string; mime_type?: string };
+          }
+        | undefined;
+    if (!msg) return undefined;
+    const base = { caption: msg.caption, sentDate: klIsoDateOf(new Date(msg.date * 1000)) };
+    const photo = msg.photo?.[msg.photo.length - 1];
+    if (photo) return { ...base, fileId: photo.file_id, mimeType: 'image/jpeg' };
+    const mimeType = msg.document?.mime_type;
+    if (msg.document && mimeType?.startsWith('image/')) {
+        return { ...base, fileId: msg.document.file_id, mimeType };
+    }
+    return undefined;
+}
+
+function repliedPhotoHint(photo: RepliedPhoto): string {
+    return (
+        `\n[REPLY CONTEXT] The message replies to the attached photo, sent on ${photo.sentDate}` +
+        (photo.caption ? ` with the caption "${photo.caption}"` : '') +
+        `. If the user asks to log it, read the details from the photo and use ${photo.sentDate} as the date ` +
+        'unless they or the photo give another. The photo may already be logged: if the message corrects ' +
+        'something, use the edit/delete tools instead of logging it again.'
+    );
 }
 
 /** The meal specialist's numbered receipt list (meal prompt: "Which items are yours?"). */
@@ -455,16 +496,16 @@ async function runDomainTurn(
  */
 async function handleChatOnly(
     ctx: import('telegraf').Context,
-    contextPrompt: string
+    prompt: string | (string | Record<string, unknown>)[]
 ): Promise<SpecialistDomain[]> {
     let result;
     try {
         const chat = plannerModel.startChat();
-        result = await chat.sendMessage(contextPrompt);
+        result = await chat.sendMessage(prompt as MessageRequest);
     } catch (error) {
         if (!isRetryableAiError(error)) throw error;
         const heavyChat = createPlannerModel({ heavy: true }).startChat();
-        result = await heavyChat.sendMessage(contextPrompt);
+        result = await heavyChat.sendMessage(prompt as MessageRequest);
     }
     const routed = filterSpecialistDomains(plannerRouteDomains(result.response.functionCalls()) ?? []);
     if (routed.length > 0) {
@@ -488,7 +529,7 @@ async function routeAndExecute(
     textForContext: string,
     mediaParts: (string | Record<string, unknown>)[] = [],
     toolOptions: import('./tools/toolHandler').ToolCallOptions = {},
-    options?: { heavy?: boolean; forceDomains?: SpecialistDomain[] }
+    options?: { heavy?: boolean; forceDomains?: SpecialistDomain[]; repliedPhoto?: RepliedPhoto }
 ) {
     const session = getOrCreateSession(
         userId,
@@ -498,7 +539,10 @@ async function routeAndExecute(
         SESSION_TTL_MS
     );
     const replyCtx = await buildReplyRecordContext(ctx);
-    const contextPrompt = buildContextPrompt(textForContext) + replyCtx.promptHint;
+    const contextPrompt =
+        buildContextPrompt(textForContext) +
+        replyCtx.promptHint +
+        (options?.repliedPhoto ? repliedPhotoHint(options.repliedPhoto) : '');
     const mergedToolOptions: import('./tools/toolHandler').ToolCallOptions = {
         ...toolOptions,
         replyToExpenseId: replyCtx.replyToExpenseId,
@@ -535,7 +579,17 @@ async function routeAndExecute(
         console.log('🧭 Awaiting input →', session.activeDomain);
         domains = [session.activeDomain];
     } else if (SKIP_PLANNER) {
-        domains = routeByHeuristics(textForContext, mediaParts.length > 0);
+        // A reply to an older photo routes on its own words: the photo may already be logged, so it
+        // must not pull in expense + meal the way a newly sent photo does.
+        const isNewMedia = mediaParts.length > 0 && !options?.repliedPhoto;
+        domains = routeByHeuristics(textForContext, isNewMedia);
+        if (isNewMedia && toolOptions.photoBuffer && !hasRoutingSignal(textForContext)) {
+            domains = await routeUncaptionedPhoto([...mediaParts, contextPrompt], domains, {
+                userId,
+                session,
+                ...routeOptionsBase(),
+            });
+        }
         const beforeMoney = domains.join(',');
         domains = applyMoneyRoutingHints(textForContext, domains);
         if (domains.join(',') !== beforeMoney) {
@@ -565,7 +619,10 @@ async function routeAndExecute(
 
     let specialists = filterSpecialistDomains(domains);
     if (specialists.length === 0) {
-        specialists = await handleChatOnly(ctx, contextPrompt);
+        specialists = await handleChatOnly(
+            ctx,
+            mediaParts.length > 0 ? [...mediaParts, contextPrompt] : contextPrompt
+        );
         if (specialists.length === 0) {
             userSessions.delete(userId);
             return;
@@ -666,6 +723,24 @@ bot.on(message('text'), async (ctx) => {
         if (await handleQuickLogText(ctx, userMessage)) return;
         if (userMessage.trim() === SUGGEST_WORKOUT_BUTTON) {
             await routeAndExecute(ctx, userId, SUGGEST_WORKOUT_REQUEST, [], {}, { forceDomains: ['workout'] });
+            return;
+        }
+        const repliedPhoto = getRepliedPhoto(ctx.message.reply_to_message);
+        if (repliedPhoto) {
+            const photoBuffer = await fetchTelegramFile(repliedPhoto.fileId);
+            await routeAndExecute(
+                ctx,
+                userId,
+                userMessage,
+                [await buildFilePart(photoBuffer, repliedPhoto.mimeType)],
+                {
+                    photoFileId: repliedPhoto.fileId,
+                    photoBuffer,
+                    photoMimeType: repliedPhoto.mimeType,
+                    userCaption: userMessage,
+                },
+                { repliedPhoto }
+            );
             return;
         }
         await routeAndExecute(ctx, userId, userMessage);
