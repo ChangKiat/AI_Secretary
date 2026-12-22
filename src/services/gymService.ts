@@ -1,5 +1,6 @@
 import { and, eq, desc } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import { workouts } from '../db/schema';
 
 export interface WorkoutLogEntry {
@@ -294,7 +295,6 @@ export function formatBulkWorkoutLogReply(
 }
 
 export async function logWorkout(
-    telegramUserId: number,
     date: string,
     exercise: string,
     sets?: number,
@@ -311,7 +311,6 @@ export async function logWorkout(
 ): Promise<number> {
     const db = requireDb();
     const row = {
-        telegramUserId,
         date,
         exercise,
         sets: sets ?? null,
@@ -326,12 +325,11 @@ export async function logWorkout(
         sessionLabel: sessionLabel ?? null,
         supersetGroup: supersetGroup ?? null,
     };
-    const [inserted] = await db.insert(workouts).values(row).returning({ id: workouts.id });
+    const [inserted] = await db.insert(workouts).values({ ...row, userId: currentUserId() }).returning({ id: workouts.id });
     return inserted.id;
 }
 
 export async function logBulkWorkouts(
-    telegramUserId: number,
     workoutList: {
         date: string;
         exercise: string;
@@ -351,7 +349,7 @@ export async function logBulkWorkouts(
     const db = requireDb();
     const inserted = await db.insert(workouts).values(
         workoutList.map((w) => ({
-            telegramUserId,
+            userId: currentUserId(),
             date: w.date,
             exercise: w.exercise,
             sets: w.sets ?? null,
@@ -371,24 +369,22 @@ export async function logBulkWorkouts(
 }
 
 export async function getWorkoutById(
-    id: number,
-    telegramUserId: number
+    id: number
 ): Promise<WorkoutExerciseRecord | null> {
     const db = requireDb();
     const rows = await db
         .select()
         .from(workouts)
-        .where(and(eq(workouts.id, id), eq(workouts.telegramUserId, telegramUserId)))
+        .where(and(eq(workouts.id, id), ownedBy(workouts)))
         .limit(1);
     return rows[0] ? mapRowToExercise(rows[0]) : null;
 }
 
 /** The whole session a logged row belongs to (just that row when it has no session). */
 export async function getWorkoutSessionRows(
-    id: number,
-    telegramUserId: number
+    id: number
 ): Promise<WorkoutExerciseRecord[]> {
-    const row = await getWorkoutById(id, telegramUserId);
+    const row = await getWorkoutById(id);
     if (!row) return [];
     if (!row.sessionId) return [row];
     const db = requireDb();
@@ -396,14 +392,13 @@ export async function getWorkoutSessionRows(
         .select()
         .from(workouts)
         .where(
-            and(eq(workouts.sessionId, row.sessionId), eq(workouts.telegramUserId, telegramUserId))
+            and(eq(workouts.sessionId, row.sessionId), ownedBy(workouts))
         )
         .orderBy(workouts.id);
     return rows.map(mapRowToExercise);
 }
 
 export async function getWorkoutHistory(
-    telegramUserId: number,
     startDate?: string,
     endDate?: string,
     exercise?: string
@@ -412,7 +407,7 @@ export async function getWorkoutHistory(
     const rows = await db
         .select()
         .from(workouts)
-        .where(eq(workouts.telegramUserId, telegramUserId))
+        .where(ownedBy(workouts))
         .orderBy(desc(workouts.date), desc(workouts.id));
 
     return rows
@@ -427,21 +422,19 @@ export async function getWorkoutHistory(
 }
 
 export async function getWorkoutHistoryGrouped(
-    telegramUserId: number,
     startDate?: string,
     endDate?: string,
     exercise?: string
 ) {
-    const exercises = await getWorkoutHistory(telegramUserId, startDate, endDate, exercise);
+    const exercises = await getWorkoutHistory(startDate, endDate, exercise);
     return groupWorkoutsBySession(exercises);
 }
 
 export async function getWorkoutBurnSummary(
-    telegramUserId: number,
     startDate: string,
     endDate: string
 ) {
-    const exercises = await getWorkoutHistory(telegramUserId, startDate, endDate);
+    const exercises = await getWorkoutHistory(startDate, endDate);
     const grouped = groupWorkoutsBySession(exercises);
 
     let totalCaloriesBurned = 0;
@@ -474,7 +467,6 @@ export async function getWorkoutBurnSummary(
 
 export async function updateWorkout(
     id: number,
-    telegramUserId: number,
     fields: {
         date?: string;
         exercise?: string;
@@ -522,29 +514,28 @@ export async function updateWorkout(
     const result = await db
         .update(workouts)
         .set(set)
-        .where(and(eq(workouts.id, id), eq(workouts.telegramUserId, telegramUserId)));
+        .where(and(eq(workouts.id, id), ownedBy(workouts)));
 
     return (result.count ?? 0) > 0;
 }
 
-export async function deleteWorkout(id: number, telegramUserId: number): Promise<boolean> {
+export async function deleteWorkout(id: number): Promise<boolean> {
     const db = requireDb();
     const result = await db
         .delete(workouts)
-        .where(and(eq(workouts.id, id), eq(workouts.telegramUserId, telegramUserId)));
+        .where(and(eq(workouts.id, id), ownedBy(workouts)));
 
     return (result.count ?? 0) > 0;
 }
 
 export async function deleteWorkoutsBySessionId(
-    sessionId: string,
-    telegramUserId: number
+    sessionId: string
 ): Promise<number> {
     const db = requireDb();
     const result = await db
         .delete(workouts)
         .where(
-            and(eq(workouts.sessionId, sessionId), eq(workouts.telegramUserId, telegramUserId))
+            and(eq(workouts.sessionId, sessionId), ownedBy(workouts))
         );
     return result.count ?? 0;
 }
@@ -559,11 +550,10 @@ function isoDaysAgo(days: number): string {
 }
 
 export async function getRecentWorkoutsForSuggestion(
-    telegramUserId: number,
     daysBack = 14
 ) {
     // No end date: today in UTC would hide a session logged before 8am Malaysia time.
-    const rows = await getWorkoutHistory(telegramUserId, isoDaysAgo(LAST_LOAD_DAYS_BACK));
+    const rows = await getWorkoutHistory(isoDaysAgo(LAST_LOAD_DAYS_BACK));
     return buildWorkoutSuggestionData(rows, isoDaysAgo(daysBack), daysBack);
 }
 

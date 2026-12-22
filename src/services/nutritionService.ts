@@ -1,6 +1,8 @@
+import { randomUUID } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { eq, and, gte, lte, desc } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import { meals, userSettings } from '../db/schema';
 import { currentReceiptId } from './receiptContext';
 
@@ -80,25 +82,26 @@ function getSupabase() {
     return createClient(url, key);
 }
 
-export async function getOrCreateUserSettings(telegramUserId: number): Promise<NutritionTargets> {
+export async function getOrCreateUserSettings(): Promise<NutritionTargets> {
     const db = requireDb();
     const existing = await db
         .select()
         .from(userSettings)
-        .where(eq(userSettings.telegramUserId, telegramUserId));
+        .where(ownedBy(userSettings));
 
     if (existing.length > 0) {
         return parseSettingsRow(existing[0]);
     }
 
+    // Two first requests at once: the second insert does nothing, and both return the defaults.
     await db.insert(userSettings).values({
-        telegramUserId,
+        userId: currentUserId(),
         dailyProteinTargetG: String(DEFAULT_PROTEIN_TARGET),
         dailyCalorieTarget: String(DEFAULT_CALORIE_TARGET),
         dailyCarbsTargetG: String(DEFAULT_CARBS_TARGET),
         dailyFatTargetG: String(DEFAULT_FAT_TARGET),
         timezone: 'Asia/Kuala_Lumpur',
-    });
+    }).onConflictDoNothing({ target: userSettings.userId });
 
     return {
         dailyProteinTargetG: DEFAULT_PROTEIN_TARGET,
@@ -113,16 +116,15 @@ export async function getOrCreateUserSettings(telegramUserId: number): Promise<N
     };
 }
 
-export async function getNutritionTargets(telegramUserId: number): Promise<NutritionTargets> {
-    return getOrCreateUserSettings(telegramUserId);
+export async function getNutritionTargets(): Promise<NutritionTargets> {
+    return getOrCreateUserSettings();
 }
 
-export async function updateProteinTarget(telegramUserId: number, targetG: number) {
-    await updateNutritionTargets(telegramUserId, { dailyProteinTargetG: targetG });
+export async function updateProteinTarget(targetG: number) {
+    await updateNutritionTargets({ dailyProteinTargetG: targetG });
 }
 
 export async function updateNutritionTargets(
-    telegramUserId: number,
     targets: Partial<
         Pick<
             NutritionTargets,
@@ -138,7 +140,7 @@ export async function updateNutritionTargets(
     >
 ) {
     const db = requireDb();
-    await getOrCreateUserSettings(telegramUserId);
+    await getOrCreateUserSettings();
 
     const set: Record<string, string | number | null> = {};
     if (targets.dailyProteinTargetG != null) {
@@ -175,12 +177,11 @@ export async function updateNutritionTargets(
         await db
             .update(userSettings)
             .set(set)
-            .where(eq(userSettings.telegramUserId, telegramUserId));
+            .where(ownedBy(userSettings));
     }
 }
 
 export async function uploadMealPhoto(
-    telegramUserId: number,
     fileBuffer: Buffer,
     mimeType: string
 ): Promise<string | null> {
@@ -188,7 +189,7 @@ export async function uploadMealPhoto(
     const bucket = process.env.SUPABASE_STORAGE_BUCKET || 'meal-photos';
     if (!supabase) return null;
 
-    const path = `${telegramUserId}/${Date.now()}.${mimeType.includes('png') ? 'png' : 'jpg'}`;
+    const path = `${currentUserId()}/${Date.now()}-${randomUUID()}.${mimeType.includes('png') ? 'png' : 'jpg'}`;
     const { error } = await supabase.storage.from(bucket).upload(path, fileBuffer, {
         contentType: mimeType,
         upsert: false,
@@ -204,7 +205,6 @@ export async function uploadMealPhoto(
 }
 
 export async function logMeal(
-    telegramUserId: number,
     date: string,
     description: string,
     proteinG: number,
@@ -219,7 +219,7 @@ export async function logMeal(
         .insert(meals)
         .values({
             receiptId: currentReceiptId(),
-            telegramUserId,
+            userId: currentUserId(),
             date,
             mealType: mealType ?? null,
             description,
@@ -276,18 +276,17 @@ export function buildDayProgress(
 }
 
 export async function getNutritionSummary(
-    telegramUserId: number,
     startDate: string,
     endDate: string
 ) {
     const db = requireDb();
-    const targets = await getOrCreateUserSettings(telegramUserId);
+    const targets = await getOrCreateUserSettings();
     const rows = await db
         .select()
         .from(meals)
         .where(
             and(
-                eq(meals.telegramUserId, telegramUserId),
+                ownedBy(meals),
                 gte(meals.date, startDate),
                 lte(meals.date, endDate)
             )
@@ -347,8 +346,8 @@ export async function getNutritionSummary(
     };
 }
 
-export async function getTodayMacroProgress(telegramUserId: number, date: string) {
-    const summary = await getNutritionSummary(telegramUserId, date, date);
+export async function getTodayMacroProgress(date: string) {
+    const summary = await getNutritionSummary(date, date);
     const consumed = summary.byDate[date] ?? emptyDayMacros();
     return {
         consumed,
@@ -424,12 +423,12 @@ export function formatBulkMealLogReply(
     return lines.join('\n');
 }
 
-export async function getMealById(id: number, telegramUserId: number) {
+export async function getMealById(id: number) {
     const db = requireDb();
     const rows = await db
         .select()
         .from(meals)
-        .where(and(eq(meals.id, id), eq(meals.telegramUserId, telegramUserId)))
+        .where(and(eq(meals.id, id), ownedBy(meals)))
         .limit(1);
 
     if (rows.length === 0) return null;
@@ -448,7 +447,6 @@ export async function getMealById(id: number, telegramUserId: number) {
 }
 
 export async function getMealHistory(
-    telegramUserId: number,
     startDate: string,
     endDate: string
 ) {
@@ -458,7 +456,7 @@ export async function getMealHistory(
         .from(meals)
         .where(
             and(
-                eq(meals.telegramUserId, telegramUserId),
+                ownedBy(meals),
                 gte(meals.date, startDate),
                 lte(meals.date, endDate)
             )
@@ -479,7 +477,6 @@ export async function getMealHistory(
 
 export async function updateMeal(
     id: number,
-    telegramUserId: number,
     fields: {
         date?: string;
         description?: string;
@@ -512,22 +509,22 @@ export async function updateMeal(
     const result = await db
         .update(meals)
         .set(set)
-        .where(and(eq(meals.id, id), eq(meals.telegramUserId, telegramUserId)));
+        .where(and(eq(meals.id, id), ownedBy(meals)));
 
     return (result.count ?? 0) > 0;
 }
 
-export async function deleteMeal(id: number, telegramUserId: number): Promise<boolean> {
+export async function deleteMeal(id: number): Promise<boolean> {
     const db = requireDb();
     const result = await db
         .delete(meals)
-        .where(and(eq(meals.id, id), eq(meals.telegramUserId, telegramUserId)));
+        .where(and(eq(meals.id, id), ownedBy(meals)));
 
     return (result.count ?? 0) > 0;
 }
 
-export async function getTodayProteinRemaining(telegramUserId: number, date: string) {
-    const { progress, targets } = await getTodayMacroProgress(telegramUserId, date);
+export async function getTodayProteinRemaining(date: string) {
+    const { progress, targets } = await getTodayMacroProgress(date);
     return {
         consumed: progress.protein.consumed,
         remaining: progress.protein.remaining,
@@ -542,15 +539,14 @@ export async function getTodayProteinRemaining(telegramUserId: number, date: str
 
 /** Macros remaining + recent meal names for suggestion variety. */
 export async function getMealSuggestionContext(
-    telegramUserId: number,
     date: string,
     recentLimit = 5
 ) {
-    const remaining = await getTodayProteinRemaining(telegramUserId, date);
+    const remaining = await getTodayProteinRemaining(date);
     const start = new Date(`${date}T12:00:00`);
     start.setDate(start.getDate() - 7);
     const startStr = start.toISOString().slice(0, 10);
-    const history = await getMealHistory(telegramUserId, startStr, date);
+    const history = await getMealHistory(startStr, date);
     const recentMeals = history.slice(0, recentLimit).map((m) => ({
         date: m.date,
         mealType: m.mealType,

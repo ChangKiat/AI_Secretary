@@ -71,17 +71,17 @@ export function parseQuickLogAnswer(
     return steps == null ? null : { value: steps, yesterday };
 }
 
-async function logBodyWeight(userId: number, date: string, weightKg: number): Promise<string> {
-    await upsertBodyWeightLog(userId, date, weightKg);
-    const recent = await getRecentBodyWeightLogs(userId, 2);
+async function logBodyWeight(date: string, weightKg: number): Promise<string> {
+    await upsertBodyWeightLog(date, weightKg);
+    const recent = await getRecentBodyWeightLogs(2);
     return formatBodyWeightReply(weightKg, date, recent.find((r) => r.date !== date));
 }
 
 /** Same reply as the log_steps tool. */
-async function logSteps(userId: number, date: string, steps: number): Promise<string> {
-    const [previous] = await listDailyActivityLogs(userId, date, date);
-    await upsertDailyActivityLog(userId, date, steps);
-    const { bodyWeightKg } = await getNutritionTargets(userId);
+async function logSteps(date: string, steps: number): Promise<string> {
+    const [previous] = await listDailyActivityLogs(date, date);
+    await upsertDailyActivityLog(date, steps);
+    const { bodyWeightKg } = await getNutritionTargets();
     return formatStepsReply({
         steps,
         date,
@@ -117,8 +117,8 @@ export async function handleQuickLogText(ctx: Context, text: string): Promise<bo
     const date = klIsoDate(answer.yesterday ? -1 : 0);
     const reply =
         waiting.kind === 'weight'
-            ? await logBodyWeight(userId, date, answer.value)
-            : await logSteps(userId, date, answer.value);
+            ? await logBodyWeight(date, answer.value)
+            : await logSteps(date, answer.value);
     await ctx.reply(reply, quickLogKeyboard);
     return true;
 }

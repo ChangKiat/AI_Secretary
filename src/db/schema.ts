@@ -162,7 +162,7 @@ export const paymentAccounts = pgTable('payment_accounts', {
 export const workouts = pgTable('workouts', {
     id: serial('id').primaryKey(),
     userId: integer('user_id').references(() => users.id),
-    telegramUserId: bigint('telegram_user_id', { mode: 'number' }).notNull(),
+    telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
     date: text('date').notNull(),
     exercise: text('exercise').notNull(),
     sets: integer('sets'),
@@ -183,7 +183,7 @@ export const meals = pgTable('meals', {
     id: serial('id').primaryKey(),
     receiptId: integer('receipt_id').references(() => telegramReceipts.id),
     userId: integer('user_id').references(() => users.id),
-    telegramUserId: bigint('telegram_user_id', { mode: 'number' }).notNull(),
+    telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
     date: text('date').notNull(),
     mealType: text('meal_type'),
     description: text('description').notNull(),
@@ -196,8 +196,8 @@ export const meals = pgTable('meals', {
 });
 
 export const userSettings = pgTable('user_settings', {
-    userId: integer('user_id').references(() => users.id),
-    telegramUserId: bigint('telegram_user_id', { mode: 'number' }).primaryKey(),
+    userId: integer('user_id').references(() => users.id).unique('user_settings_user'),
+    telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique('user_settings_telegram_user'),
     dailyProteinTargetG: numeric('daily_protein_target_g', { precision: 8, scale: 2 }).default('150').notNull(),
     dailyCalorieTarget: numeric('daily_calorie_target', { precision: 8, scale: 2 }).default('2200').notNull(),
     dailyCarbsTargetG: numeric('daily_carbs_target_g', { precision: 8, scale: 2 }).default('250').notNull(),
@@ -216,12 +216,12 @@ export const bodyWeightLogs = pgTable(
     {
         id: serial('id').primaryKey(),
         userId: integer('user_id').references(() => users.id),
-        telegramUserId: bigint('telegram_user_id', { mode: 'number' }).notNull(),
+        telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
         date: text('date').notNull(),
         weightKg: numeric('weight_kg', { precision: 6, scale: 2 }).notNull(),
         createdAt: timestamp('created_at').defaultNow().notNull(),
     },
-    (t) => [unique('body_weight_logs_user_date').on(t.telegramUserId, t.date)]
+    (t) => [unique('body_weight_logs_owner_date').on(t.userId, t.date)]
 );
 
 export const dailyActivityLogs = pgTable(
@@ -229,12 +229,12 @@ export const dailyActivityLogs = pgTable(
     {
         id: serial('id').primaryKey(),
         userId: integer('user_id').references(() => users.id),
-        telegramUserId: bigint('telegram_user_id', { mode: 'number' }).notNull(),
+        telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
         date: text('date').notNull(),
         steps: integer('steps').notNull(),
         createdAt: timestamp('created_at').defaultNow().notNull(),
     },
-    (t) => [unique('daily_activity_logs_user_date').on(t.telegramUserId, t.date)]
+    (t) => [unique('daily_activity_logs_owner_date').on(t.userId, t.date)]
 );
 
 /** equity | fund | fd | other */

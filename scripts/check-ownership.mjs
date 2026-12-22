@@ -3,7 +3,7 @@
 // Each Drizzle select / join / update / delete on a table in OWNED needs ownedBy(<table>) in the
 // same query, and each insert needs a userId. For a select, update or delete it must be in
 // where(): in a left join's condition it would not limit the rows. Raw SQL needs `user_id = `.
-// Add a table to OWNED once all of its queries are scoped.
+// Every table with a user_id belongs in OWNED.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -20,6 +20,17 @@ const OWNED = {
     investmentInstruments: 'investment_instruments',
     investmentEvents: 'investment_events',
     investmentLots: 'investment_lots',
+    carServiceVisits: 'car_service_visits',
+    carServiceItems: 'car_service_items',
+    taxReliefClaims: 'tax_relief_claims',
+    taxReliefReceipts: 'tax_relief_receipts',
+    taxReliefDocuments: 'tax_relief_documents',
+    assets: 'assets',
+    workouts: 'workouts',
+    meals: 'meals',
+    userSettings: 'user_settings',
+    bodyWeightLogs: 'body_weight_logs',
+    dailyActivityLogs: 'daily_activity_logs',
 };
 const READS = new Set(['from', 'innerJoin', 'leftJoin', 'rightJoin', 'fullJoin', 'update', 'delete']);
 

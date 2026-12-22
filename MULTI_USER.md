@@ -16,7 +16,7 @@ indexes. The corresponding Drizzle fields are present in both repositories.
    `SELECT set_config('app.legacy_owner_email', 'owner@example.com', false);`
 5. Run `migrate-data-ownership.sql`. If it stops on a lock timeout, nothing was
    changed; find what is still connected and run it again.
-6. Run `migrate-per-user-names.sql`.
+6. Run `migrate-per-user-names.sql`, then `migrate-health-owner.sql`.
 7. Deploy the `multi-user` branches. Not earlier: their code reads `user_id`, so
    pages fail without the column.
 
@@ -35,7 +35,10 @@ Not covered on purpose: `telegram_receipts` is already keyed by Telegram ID, and
 `scheduled_job_runs` / `scheduler_settings` are global until jobs run per user.
 
 This is a transition schema: old writes still leave `user_id` null. Re-run the
-backfill under a write freeze before the final cutover. Do not run this backfill
+backfill under a write freeze before the final cutover. If it then stops on a
+`..._owner_date` or `user_settings_user` constraint, an older app added a second row
+for the same person and day (or second settings): nothing was changed, so keep one of
+the two rows and run it again. Do not run this backfill
 after enabling multiple writers. Do not add a default that assigns new rows to
 the original owner.
 
@@ -47,23 +50,23 @@ and both throw when there is no current user. Account and category caches, and t
 bot's AI models, are kept per user. `npm run check:ownership` fails on a query that
 forgets its owner; extend its `OWNED` list table by table.
 
-Done: `expenses`, `payment_accounts`, `budgets`, `incomes`, `trips`,
-`fixed_expenses`, `loan_payments`, `interest_schedules`, `investment_instruments`,
-`investment_events`, `investment_lots` (bot and Dashboard). Linked records must be
-the user's own: an expense's trip, an income's or holding buy's expense, and a
-bill's holding.
+Done: every table with a `user_id`, in the bot and the Dashboard, including the
+salary in `user_settings`. Linked records must be the user's own: an expense's trip,
+an income's or holding buy's expense, a bill's holding, a service item's visit and a
+receipt's tax claim.
 
-Not yet: car, tax, assets,
-health, and ownership checks on IDs that point at them. The mobile server is not
-scoped at all: rows it adds have no owner, so scoped apps do not show them. Update
-it before using it with this version. The daily jobs work on the owner's data only.
+Health rows used to be found by `telegram_user_id`. The bot and the Dashboard now use
+`user_id` only and leave `telegram_user_id` empty on new rows, so unlinking or
+changing Telegram does not touch the data, and an account without Telegram can have
+health data. Anything that still reads by Telegram ID misses the new rows.
 
-`user_settings` counts as health but also holds the salary, which the Dashboard's
-`/api/expenses/overview` and the expenses sync status read by `TELEGRAM_USER_ID`:
-scope those two as well, or another user would see the owner's salary.
-
-Known issue for a new user: two first requests at the same moment can both try to
-create their `user_settings` row, and one fails once. Fix it with the health tables.
+Not yet:
+- The mobile server is not scoped at all, and reads health by Telegram ID. Rows it
+  adds have no owner, so scoped apps do not show them. Update it before using it with
+  this version.
+- 3DOffice reads the shared database directly and is not scoped either.
+- The daily jobs work on the owner's data only.
+- The bot's Google Calendar (`GOOGLE_CALENDAR_ID`) is one calendar for everyone.
 
 ## Remaining before enabling other users
 

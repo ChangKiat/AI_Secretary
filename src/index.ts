@@ -123,6 +123,8 @@ async function handleLinkCommand(ctx: import('telegraf').Context, code: string |
     }
     try {
         const result = await linkTelegramByCode(code, ctx.from!.id);
+        // A question left open by the previously connected account must not carry on in this one.
+        if (result.status === 'linked') userSessions.delete(ctx.from!.id);
         if (result.status === 'invalid') {
             await ctx.reply('That code is wrong or has expired. Get a new one from your Dashboard profile.');
         } else if (result.status === 'already') {
@@ -201,7 +203,7 @@ bot.command('setprotein', async (ctx) => {
         await ctx.reply('Usage: /setprotein 180');
         return;
     }
-    await updateProteinTarget(ctx.from.id, target);
+    await updateProteinTarget(target);
     await ctx.reply(`✅ Daily protein target set to ${target}g.`);
 });
 
@@ -221,7 +223,7 @@ bot.command('settargets', async (ctx) => {
         await ctx.reply('All values must be positive numbers.');
         return;
     }
-    await updateNutritionTargets(ctx.from.id, {
+    await updateNutritionTargets({
         dailyCalorieTarget: cal,
         dailyProteinTargetG: protein,
         dailyCarbsTargetG: carbs,
@@ -355,15 +357,13 @@ async function buildReplyRecordContext(ctx: import('telegraf').Context): Promise
     const reply = getReplyToMessage(ctx);
     if (!reply) return { promptHint: '' };
     const replyText = reply.text;
-    const userId = ctx.from?.id;
     let workoutSession: Awaited<ReturnType<typeof getWorkoutSessionRows>> = [];
     const target = await resolveReplyRecord(replyText, async (t) => {
-        if (userId == null) return false;
         if (t.type === 'workout') {
-            workoutSession = await getWorkoutSessionRows(t.id, userId);
+            workoutSession = await getWorkoutSessionRows(t.id);
             return workoutSession.length > 0;
         }
-        return (await getMealById(t.id, userId)) != null;
+        return (await getMealById(t.id)) != null;
     });
     if (!target) {
         if (!reply.fromBot) return { promptHint: '' };
@@ -502,7 +502,7 @@ async function runChatTurn(
         }
         if (mealBatchCollector.length > 1) {
             const date = mealBatchCollector[0].date;
-            const { progress } = await getTodayMacroProgress(userId, date);
+            const { progress } = await getTodayMacroProgress(date);
             await ctx.reply(formatBulkMealLogReply(date, mealBatchCollector, progress));
         }
         if (expenseBatchCollector.length + expenseSkipCollector.length > 0) {

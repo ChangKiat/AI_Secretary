@@ -70,7 +70,6 @@ type AddInterestSchedulePayload = {
 
 type WorkoutBulkPayload = {
     kind: 'workout_bulk';
-    telegramUserId: number;
     date?: string;
     sessionLabel?: string;
     exercises: {
@@ -84,7 +83,6 @@ type WorkoutBulkPayload = {
 
 type NutritionTargetsPayload = {
     kind: 'nutrition_targets';
-    telegramUserId: number;
     dailyProteinTargetG?: number;
     dailyCalorieTarget?: number;
     dailyCarbsTargetG?: number;
@@ -94,7 +92,6 @@ type NutritionTargetsPayload = {
 
 type MealPayload = {
     kind: 'meal';
-    telegramUserId: number;
     date?: string;
     mealType?: string;
     description: string;
@@ -179,20 +176,18 @@ async function main() {
         const date = payload.date || todayInKL();
         const sessionId = randomUUID();
         await logBulkWorkouts(
-            payload.telegramUserId,
             payload.exercises.map((e) => ({ ...e, date })),
             sessionId,
             payload.sessionLabel ?? null
         );
         console.log(JSON.stringify({ ok: true, kind: 'workout_bulk', sessionId, count: payload.exercises.length }));
     } else if (payload.kind === 'nutrition_targets') {
-        const { telegramUserId, kind, ...targets } = payload;
-        await updateNutritionTargets(telegramUserId, targets);
+        const { kind, ...targets } = payload;
+        await updateNutritionTargets(targets);
         console.log(JSON.stringify({ ok: true, kind: 'nutrition_targets', targets }));
     } else if (payload.kind === 'meal') {
         const date = payload.date || todayInKL();
         const mealId = await logMeal(
-            payload.telegramUserId,
             date,
             payload.description,
             payload.proteinG,

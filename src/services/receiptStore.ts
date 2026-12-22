@@ -39,7 +39,7 @@ export function createReceiptStore(db: Database) {
                     COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'date', m.date,
                         'description', m.description, 'mealType', m.meal_type, 'proteinG', m.protein_g,
                         'carbsG', m.carbs_g, 'fatG', m.fat_g, 'calories', m.calories) ORDER BY m.id)
-                        FROM meals m WHERE m.receipt_id = r.id AND m.telegram_user_id = ${key.userId}), '[]'::jsonb) AS meals
+                        FROM meals m WHERE m.receipt_id = r.id AND m.user_id = ${currentUserId()}), '[]'::jsonb) AS meals
                 FROM telegram_receipt_messages links JOIN telegram_receipts r ON r.id = links.receipt_id
                 WHERE links.bot_id = ${key.botId} AND links.chat_id = ${key.chatId} AND links.message_id = ${messageId}
                     AND r.telegram_user_id = ${key.userId} AND r.bot_id = ${key.botId} AND r.chat_id = ${key.chatId}
@@ -53,7 +53,7 @@ export function createReceiptStore(db: Database) {
 }
 
 export async function checkReceiptSchema(db: Database): Promise<void> {
-    await db.execute(sql`SELECT r.file_id, r.mime_type, r.sent_at, m.receipt_id, e.receipt_id, e.user_id, l.receipt_id
+    await db.execute(sql`SELECT r.file_id, r.mime_type, r.sent_at, m.receipt_id, m.user_id, e.receipt_id, e.user_id, l.receipt_id
         FROM telegram_receipts r LEFT JOIN telegram_receipt_messages l ON l.receipt_id = r.id
         LEFT JOIN meals m ON m.receipt_id = r.id LEFT JOIN expenses e ON e.receipt_id = r.id LIMIT 0`);
 }

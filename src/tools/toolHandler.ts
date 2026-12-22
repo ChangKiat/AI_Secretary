@@ -173,10 +173,6 @@ function resolveToolRecordId(
     if (options?.replyTarget?.type === type) return options.replyTarget.id;
     return undefined;
 }
-function getUserId(ctx: Context): number {
-    return ctx.from!.id;
-}
-
 function todayISO(): string {
     const t = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kuala_Lumpur' }));
     const y = t.getFullYear();
@@ -420,7 +416,6 @@ async function buildWorkoutEntry(
 }
 
 async function processWorkoutLog(
-    userId: number,
     args: WorkoutArgs,
     date: string,
     bodyWeightKg: number | null,
@@ -429,7 +424,6 @@ async function processWorkoutLog(
 ): Promise<WorkoutLogEntry> {
     const entry = await buildWorkoutEntry(args, date, bodyWeightKg);
     entry.workoutId = await logWorkout(
-        userId,
         date,
         args.exercise,
         entry.sets,
@@ -535,7 +529,6 @@ export async function handleToolCall(
     ctx: Context,
     options?: ToolCallOptions
 ): Promise<ToolCallResult> {
-    const userId = getUserId(ctx);
     const rawName = call.name;
     const resolvedName = resolveToolName(rawName);
     if (resolvedName !== rawName && KNOWN_TOOL_NAMES.has(resolvedName)) {
@@ -1866,9 +1859,8 @@ export async function handleToolCall(
     } else if (call.name === 'log_workout') {
         const args = call.args as WorkoutArgs;
         const date = resolveLogDate(args.date, options);
-        const settings = await getNutritionTargets(userId);
+        const settings = await getNutritionTargets();
         const entry = await processWorkoutLog(
-            userId,
             args,
             date,
             settings.bodyWeightKg,
@@ -1918,7 +1910,7 @@ export async function handleToolCall(
         const date = resolveLogDate(args.date, options);
         const sessionLabel = args.sessionLabel ?? args.sessionNotes;
         const sessionId = randomUUID();
-        const settings = await getNutritionTargets(userId);
+        const settings = await getNutritionTargets();
         const entries: WorkoutLogEntry[] = [];
 
         for (const w of args.workouts) {
@@ -1928,7 +1920,6 @@ export async function handleToolCall(
         }
 
         const workoutIds = await logBulkWorkouts(
-            userId,
             entries.map((entry) => ({
                 date: entry.date,
                 exercise: entry.exercise,
@@ -1976,7 +1967,7 @@ export async function handleToolCall(
         const respond = (response: object) =>
             chat.sendMessage([{ functionResponse: { name: call.name, response } }]);
         const workoutId = resolveToolRecordId(args.id, options, 'workout');
-        const sessionRows = workoutId != null ? await getWorkoutSessionRows(workoutId, userId) : [];
+        const sessionRows = workoutId != null ? await getWorkoutSessionRows(workoutId) : [];
         const target = sessionRows.find((r) => r.id === workoutId);
         if (!target) {
             await respond({ status: 'not_found' });
@@ -1987,14 +1978,14 @@ export async function handleToolCall(
         if (call.name === 'delete_workout') {
             const removed =
                 args.wholeSession && target.sessionId
-                    ? await deleteWorkoutsBySessionId(target.sessionId, userId)
-                    : Number(await deleteWorkout(target.id, userId));
+                    ? await deleteWorkoutsBySessionId(target.sessionId)
+                    : Number(await deleteWorkout(target.id));
             await respond({ status: 'success', removed });
             await ctx.reply(`🗑️ Deleted ${removed} exercise${removed === 1 ? '' : 's'} (${target.date}).`);
             return 'complete';
         }
 
-        const settings = await getNutritionTargets(userId);
+        const settings = await getNutritionTargets();
         const newDate = args.date ?? target.date;
         const touchesTarget = WORKOUT_EDIT_FIELDS.some((k) => args[k] !== undefined);
         const updatedEntries: WorkoutLogEntry[] = [];
@@ -2026,7 +2017,7 @@ export async function handleToolCall(
             );
             entry.workoutId = row.id;
             if (edited || newDate !== row.date) {
-                await updateWorkout(row.id, userId, {
+                await updateWorkout(row.id, {
                     date: newDate,
                     exercise: entry.exercise,
                     sets: entry.sets ?? null,
@@ -2065,14 +2056,14 @@ export async function handleToolCall(
         // `||`, not `??`: toIsoDate passes '' through, which would drop the date bound.
         const startDate = toIsoDate(args.startDate) || todayISO();
         const endDate = toIsoDate(args.endDate) || startDate;
-        const summary = await getWorkoutBurnSummary(userId, startDate, endDate);
+        const summary = await getWorkoutBurnSummary(startDate, endDate);
         // The summary is workouts only; the Dashboard "calories burned" adds steps + BMR (3.9).
-        const burn = await getDailyBurnSeries(userId, startDate, endDate).catch((err) => {
+        const burn = await getDailyBurnSeries(startDate, endDate).catch((err) => {
             console.warn('get_workout_summary: daily burn series failed:', err);
             return null;
         });
         const missingForBmr =
-            burn && burn.bmrPerDay == null ? missingBmrFields(await getNutritionTargets(userId)) : [];
+            burn && burn.bmrPerDay == null ? missingBmrFields(await getNutritionTargets()) : [];
         const toolResult = await chat.sendMessage([
             {
                 functionResponse: {
@@ -2086,7 +2077,6 @@ export async function handleToolCall(
     } else if (call.name === 'get_workout_history') {
         const args = call.args as { startDate?: string; endDate?: string; exercise?: string };
         const history = await getWorkoutHistoryGrouped(
-            userId,
             args.startDate,
             args.endDate,
             args.exercise
@@ -2100,7 +2090,6 @@ export async function handleToolCall(
         const args = call.args as { focus?: string; horizon?: string };
         const horizon = normalizeSuggestHorizon(args.horizon);
         const data = await getRecentWorkoutsForSuggestion(
-            userId,
             daysBackForHorizon(horizon)
         );
         const toolResult = await chat.sendMessage([
@@ -2135,7 +2124,6 @@ export async function handleToolCall(
 
         if (options?.photoBuffer && options.photoMimeType) {
             const uploaded = await uploadMealPhoto(
-                userId,
                 options.photoBuffer,
                 options.photoMimeType
             );
@@ -2145,7 +2133,6 @@ export async function handleToolCall(
         }
 
         const mealId = await logMeal(
-            userId,
             date,
             args.description,
             args.proteinG,
@@ -2156,7 +2143,7 @@ export async function handleToolCall(
             photoPath
         );
 
-        const { progress } = await getTodayMacroProgress(userId, date);
+        const { progress } = await getTodayMacroProgress(date);
         const meal = {
             id: mealId,
             description: args.description,
@@ -2183,7 +2170,7 @@ export async function handleToolCall(
         return 'complete';
     } else if (call.name === 'get_meal_history') {
         const args = call.args as { startDate: string; endDate: string };
-        const history = await getMealHistory(userId, args.startDate, args.endDate);
+        const history = await getMealHistory(args.startDate, args.endDate);
         const toolResult = await chat.sendMessage([
             { functionResponse: { name: 'get_meal_history', response: { meals: history } } },
         ]);
@@ -2207,7 +2194,7 @@ export async function handleToolCall(
             await ctx.reply('⚠️ Reply to a meal confirmation or provide the meal id to edit.');
             return 'complete';
         }
-        const existing = await getMealById(mealId, userId);
+        const existing = await getMealById(mealId);
         if (!existing) {
             await chat.sendMessage([
                 { functionResponse: { name: 'edit_meal', response: { status: 'not_found' } } },
@@ -2216,7 +2203,7 @@ export async function handleToolCall(
             return 'complete';
         }
 
-        const updated = await updateMeal(mealId, userId, {
+        const updated = await updateMeal(mealId, {
             description: args.description,
             mealType: args.mealType,
             proteinG: args.proteinG,
@@ -2234,7 +2221,7 @@ export async function handleToolCall(
         }
 
         const date = existing.date;
-        const { progress } = await getTodayMacroProgress(userId, date);
+        const { progress } = await getTodayMacroProgress(date);
         const meal = {
             description: args.description,
             mealType: args.mealType,
@@ -2266,7 +2253,7 @@ export async function handleToolCall(
             await ctx.reply('⚠️ Reply to a meal confirmation or provide the meal id to delete.');
             return 'complete';
         }
-        const deleted = await deleteMeal(mealId, userId);
+        const deleted = await deleteMeal(mealId);
 
         if (!deleted) {
             await chat.sendMessage([
@@ -2277,7 +2264,7 @@ export async function handleToolCall(
         }
 
         const date = todayISO();
-        const { progress } = await getTodayMacroProgress(userId, date);
+        const { progress } = await getTodayMacroProgress(date);
         await chat.sendMessage([
             {
                 functionResponse: {
@@ -2294,7 +2281,7 @@ export async function handleToolCall(
         return 'complete';
     } else if (call.name === 'get_nutrition_summary') {
         const args = call.args as { startDate: string; endDate: string };
-        const summary = await getNutritionSummary(userId, args.startDate, args.endDate);
+        const summary = await getNutritionSummary(args.startDate, args.endDate);
         const toolResult = await chat.sendMessage([
             { functionResponse: { name: 'get_nutrition_summary', response: summary } },
         ]);
@@ -2304,7 +2291,7 @@ export async function handleToolCall(
         const args = call.args as { date?: string; horizon?: string };
         const date = args.date || todayISO();
         const horizon = normalizeSuggestHorizon(args.horizon);
-        const remaining = await getMealSuggestionContext(userId, date);
+        const remaining = await getMealSuggestionContext(date);
         const toolResult = await chat.sendMessage([
             {
                 functionResponse: {
@@ -2372,15 +2359,15 @@ export async function handleToolCall(
             return 'complete';
         }
 
-        await updateNutritionTargets(userId, updates);
+        await updateNutritionTargets(updates);
         // As the Dashboard settings save does: a new body weight is also today's weigh-in.
         const weighIn =
             updates.bodyWeightKg != null && updates.bodyWeightKg > 0
                 ? { kg: updates.bodyWeightKg, date: todayISO() }
                 : null;
-        if (weighIn) await upsertBodyWeightLog(userId, weighIn.date, weighIn.kg);
+        if (weighIn) await upsertBodyWeightLog(weighIn.date, weighIn.kg);
 
-        const settings = await getNutritionTargets(userId);
+        const settings = await getNutritionTargets();
         const bmr = bmrOf(settings);
         const missingForBmr = missingBmrFields(settings);
         await chat.sendMessage([
@@ -2412,12 +2399,12 @@ export async function handleToolCall(
     } else if (call.name === 'log_body_weight') {
         const args = call.args as { weightKg: number; date?: string };
         const date = args.date || todayISO();
-        await upsertBodyWeightLog(userId, date, args.weightKg);
+        await upsertBodyWeightLog(date, args.weightKg);
         await chat.sendMessage([
             { functionResponse: { name: 'log_body_weight', response: { status: 'success' } } },
         ]);
 
-        const recent = await getRecentBodyWeightLogs(userId, 2);
+        const recent = await getRecentBodyWeightLogs(2);
         await ctx.reply(formatBodyWeightReply(args.weightKg, date, recent.find((r) => r.date !== date)));
         return 'complete';
     } else if (call.name === 'log_steps') {
@@ -2436,9 +2423,9 @@ export async function handleToolCall(
             return 'complete';
         }
 
-        const [previous] = await listDailyActivityLogs(userId, date, date);
-        await upsertDailyActivityLog(userId, date, steps);
-        const { bodyWeightKg } = await getNutritionTargets(userId);
+        const [previous] = await listDailyActivityLogs(date, date);
+        await upsertDailyActivityLog(date, steps);
+        const { bodyWeightKg } = await getNutritionTargets();
         const stepKcal = stepCalories(steps, bodyWeightKg);
         await chat.sendMessage([
             {

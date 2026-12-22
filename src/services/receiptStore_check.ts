@@ -17,7 +17,7 @@ async function main() {
     try {
         await admin.unsafe(`CREATE SCHEMA ${schema}`);
         await client`CREATE TABLE expenses (id SERIAL PRIMARY KEY, user_id INTEGER DEFAULT 7, date TEXT, amount NUMERIC, currency TEXT, description TEXT, payment_method TEXT)`;
-        await client`CREATE TABLE meals (id SERIAL PRIMARY KEY, telegram_user_id BIGINT, date TEXT, description TEXT, meal_type TEXT, protein_g NUMERIC, carbs_g NUMERIC, fat_g NUMERIC, calories NUMERIC)`;
+        await client`CREATE TABLE meals (id SERIAL PRIMARY KEY, user_id INTEGER DEFAULT 7, date TEXT, description TEXT, meal_type TEXT, protein_g NUMERIC, carbs_g NUMERIC, fat_g NUMERIC, calories NUMERIC)`;
         await assert.rejects(checkReceiptSchema(drizzle(client)));
         const migration = await readFile('scripts/migrate-telegram-receipts.sql', 'utf8');
         await client.unsafe(migration);
@@ -41,8 +41,8 @@ async function main() {
             assert(firstReceipt);
             await client`INSERT INTO expenses (receipt_id, date, amount, currency, description, payment_method)
                 VALUES (${firstReceipt}, '2026-11-18', 13, 'MYR', 'Rice shop', 'Cash')`;
-            await client`INSERT INTO meals (receipt_id, telegram_user_id, date, description, protein_g)
-                VALUES (${firstReceipt}, 42, '2026-11-18', 'Rice', 20)`;
+            await client`INSERT INTO meals (receipt_id, date, description, protein_g)
+                VALUES (${firstReceipt}, '2026-11-18', 'Rice', 20)`;
             confirmation = (await first.reply('Logged expense #1')).message_id;
         }, store);
         assert.equal(currentReceiptId(), undefined);

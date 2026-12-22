@@ -84,6 +84,7 @@ Back up first (Supabase → Database → Backups, or `pg_dump`). Check which col
 32. `migrate-users.sql` adds the accounts table. Safe to run twice.
 33. `migrate-data-ownership.sql` adds an owner to every data table. **Run before deploying the `multi-user` branch of the bot or the Dashboard**, with the apps stopped, and follow [`MULTI_USER.md`](MULTI_USER.md): it needs the owner's `users` row and a session setting. Requires migration 32.
 34. `migrate-per-user-names.sql` makes account names and budget categories unique per user. Run it together with 33, never while an older build is running: older builds can no longer create accounts after it. Requires migration 33. Safe to run twice.
+35. `migrate-health-owner.sql` makes health rows and settings belong to the account instead of the Telegram ID, so an account without Telegram can have them. Run it together with 33 and 34, with the apps stopped: older builds do not see the health rows newer ones add. Requires migration 33. Safe to run twice.
 
 Receipt follow-ups: reply to the original upload or any of the bot's responses for that upload. The bot reloads linked expense/meal rows and the original image/PDF after restart. Meal-selection replies to an expense confirmation go to meal; payment edits still go to expense. Links are scoped to bot, chat, and sender. New uploads create new receipt contexts; unrelated messages without an explicit reply do not guess a receipt. Original Telegram file references and captions are stored server-side (including non-receipt media, since classification happens later). Edits/deletions are reflected on the next follow-up. No duplicate expense is created by a follow-up when an expense is already linked. If the original file cannot be downloaded, the bot uses saved rows and asks when the requested item cannot be identified.
 
@@ -95,7 +96,7 @@ Claims never expire automatically. `handled` means the message handler finished 
 
 Run `npm run check:message-dedup` with the local development PostgreSQL on port 5433. The test uses an isolated temporary schema, never `DATABASE_URL` or production data.
 
-The Dashboard repo keeps one optional personal seed, `Dashboard/scripts/seed-car-service-visits.sql`. Run it once, after 23; a re-run skips visits that already exist.
+The Dashboard repo keeps one optional personal seed, `Dashboard/scripts/seed-car-service-visits.sql`. Run it once, after 33, and first name the account it is for (see the top of the file); a re-run skips visits that already exist.
 
 If a script inserted rows (accounts or budgets), restart the bot and the Dashboard, because they load accounts and categories at startup.
 

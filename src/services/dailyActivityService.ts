@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import { dailyActivityLogs } from '../db/schema';
 import { getWorkoutHistory } from './gymService';
 import {
@@ -127,16 +128,15 @@ export function buildDailyBurnSeries(input: {
  * Asia/Kuala_Lumpur. Same numbers as the Dashboard Health "calories burned".
  */
 export async function getDailyBurnSeries(
-    telegramUserId: number,
     start: string,
     end: string
 ): Promise<DailyBurnSeries> {
     assertISODate('start', start);
     assertISODate('end', end);
     const [workouts, activity, settings] = await Promise.all([
-        getWorkoutHistory(telegramUserId, start, end),
-        listDailyActivityLogs(telegramUserId, start, end),
-        getOrCreateUserSettings(telegramUserId),
+        getWorkoutHistory(start, end),
+        listDailyActivityLogs(start, end),
+        getOrCreateUserSettings(),
     ]);
     return buildDailyBurnSeries({ start, end, today: todayInKL(), workouts, activity, settings });
 }
@@ -150,26 +150,26 @@ function parseLog(row: typeof dailyActivityLogs.$inferSelect): DailyActivityLogE
 }
 
 export async function listDailyActivityLogs(
-    telegramUserId: number,
     start?: string,
     end?: string
 ): Promise<DailyActivityLogEntry[]> {
     const db = requireDb();
-    const conditions = [eq(dailyActivityLogs.telegramUserId, telegramUserId)];
-    if (start) conditions.push(gte(dailyActivityLogs.date, start));
-    if (end) conditions.push(lte(dailyActivityLogs.date, end));
-
     const rows = await db
         .select()
         .from(dailyActivityLogs)
-        .where(and(...conditions))
+        .where(
+            and(
+                ownedBy(dailyActivityLogs),
+                start ? gte(dailyActivityLogs.date, start) : undefined,
+                end ? lte(dailyActivityLogs.date, end) : undefined
+            )
+        )
         .orderBy(asc(dailyActivityLogs.date));
 
     return rows.map(parseLog);
 }
 
 export async function upsertDailyActivityLog(
-    telegramUserId: number,
     date: string,
     steps: number
 ): Promise<DailyActivityLogEntry> {
@@ -179,7 +179,7 @@ export async function upsertDailyActivityLog(
         .from(dailyActivityLogs)
         .where(
             and(
-                eq(dailyActivityLogs.telegramUserId, telegramUserId),
+                ownedBy(dailyActivityLogs),
                 eq(dailyActivityLogs.date, date)
             )
         )
@@ -190,13 +190,13 @@ export async function upsertDailyActivityLog(
         const updated = await db
             .update(dailyActivityLogs)
             .set({ steps })
-            .where(eq(dailyActivityLogs.id, existing[0].id))
+            .where(and(ownedBy(dailyActivityLogs), eq(dailyActivityLogs.id, existing[0].id)))
             .returning();
         row = updated[0];
     } else {
         const inserted = await db
             .insert(dailyActivityLogs)
-            .values({ telegramUserId, date, steps })
+            .values({ userId: currentUserId(), date, steps })
             .returning();
         row = inserted[0];
     }
@@ -205,14 +205,13 @@ export async function upsertDailyActivityLog(
 }
 
 export async function deleteDailyActivityLog(
-    id: number,
-    telegramUserId: number
+    id: number
 ): Promise<boolean> {
     const db = requireDb();
     const result = await db
         .delete(dailyActivityLogs)
         .where(
-            and(eq(dailyActivityLogs.id, id), eq(dailyActivityLogs.telegramUserId, telegramUserId))
+            and(eq(dailyActivityLogs.id, id), ownedBy(dailyActivityLogs))
         )
         .returning({ id: dailyActivityLogs.id });
 
