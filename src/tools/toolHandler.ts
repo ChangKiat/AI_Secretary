@@ -146,6 +146,8 @@ export interface ToolCallOptions {
     photoMimeType?: string;
     userCaption?: string;
     isVoiceInput?: boolean;
+    /** The photo is an older one the text replies to, so a past date is expected. */
+    isRepliedPhoto?: boolean;
     suppressWorkoutReply?: boolean;
     workoutBatchCollector?: WorkoutLogEntry[];
     workoutBatchSessionId?: string;
@@ -188,8 +190,11 @@ const RECEIPT_CAPTION_KEYWORDS =
 const OTHER_DAY_CAPTION =
     /\b(yesterday|ytd|ytdy|last\s+night|tomorrow|tmr|tmrw|\d{4}-\d{2}-\d{2})\b/i;
 
-function resolveLogDate(argsDate: string | undefined, options?: ToolCallOptions): string {
-    const today = todayISO();
+export function resolveLogDate(
+    argsDate: string | undefined,
+    options?: ToolCallOptions,
+    today: string = todayISO()
+): string {
     const caption = options?.userCaption ?? '';
 
     // A caption that mixes days ("Yesterday workout … Today lunch …") must keep the
@@ -201,7 +206,7 @@ function resolveLogDate(argsDate: string | undefined, options?: ToolCallOptions)
         return today;
     }
 
-    const isPhoto = !!(options?.photoBuffer || options?.photoFileId);
+    const isPhoto = !options?.isRepliedPhoto && !!(options?.photoBuffer || options?.photoFileId);
     const isVoice = !!options?.isVoiceInput;
     if ((isPhoto || isVoice) && !RECEIPT_CAPTION_KEYWORDS.test(caption)) {
         const argsYear = parseInt(argsDate.slice(0, 4), 10);
