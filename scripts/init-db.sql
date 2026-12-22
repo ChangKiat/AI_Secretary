@@ -269,20 +269,6 @@ CREATE INDEX IF NOT EXISTS car_service_items_visit_id_idx
 CREATE INDEX IF NOT EXISTS car_service_visits_date_idx
     ON car_service_visits(date);
 
--- Daily job ledger (Dashboard scheduler, server/dailyJobs.ts)
-CREATE TABLE IF NOT EXISTS scheduled_job_runs (
-    job TEXT NOT NULL,
-    run_date TEXT NOT NULL,
-    status TEXT NOT NULL,
-    triggered_by TEXT,
-    attempts INTEGER NOT NULL DEFAULT 1,
-    summary TEXT,
-    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    finished_at TIMESTAMPTZ,
-    PRIMARY KEY (job, run_date)
-);
-
-ALTER TABLE scheduled_job_runs ENABLE ROW LEVEL SECURITY;
 -- Run before deploying the bot. Claims deliberately have no automatic expiry:
 -- a crashed handler may already have committed part of a message.
 CREATE TABLE IF NOT EXISTS telegram_message_claims (
@@ -332,7 +318,8 @@ CREATE TABLE IF NOT EXISTS users (
     telegram_user_id BIGINT UNIQUE,
     telegram_link_code TEXT UNIQUE,
     telegram_link_code_expires_at TIMESTAMPTZ,
-    created_at TIMESTAMP DEFAULT now() NOT NULL
+    created_at TIMESTAMP DEFAULT now() NOT NULL,
+    google_calendar_id TEXT
 );
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 DO $$
@@ -409,3 +396,19 @@ ALTER TABLE meals ALTER COLUMN telegram_user_id DROP NOT NULL;
 ALTER TABLE user_settings ALTER COLUMN telegram_user_id DROP NOT NULL;
 ALTER TABLE body_weight_logs ALTER COLUMN telegram_user_id DROP NOT NULL;
 ALTER TABLE daily_activity_logs ALTER COLUMN telegram_user_id DROP NOT NULL;
+
+-- Daily job ledger (Dashboard scheduler, server/dailyJobs.ts), one per account.
+CREATE TABLE IF NOT EXISTS scheduled_job_runs (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    job TEXT NOT NULL,
+    run_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    triggered_by TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    summary TEXT,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ,
+    PRIMARY KEY (user_id, job, run_date)
+);
+
+ALTER TABLE scheduled_job_runs ENABLE ROW LEVEL SECURITY;

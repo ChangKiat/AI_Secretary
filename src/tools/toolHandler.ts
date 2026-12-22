@@ -66,6 +66,7 @@ import {
 } from '../services/interestScheduleService';
 import {
     CalendarCreateError,
+    CalendarNotConnectedError,
     createCalendarEvent,
     formatCalendarEventReply,
     getSchedule,
@@ -1664,7 +1665,14 @@ export async function handleToolCall(
         }
     } else if (call.name === 'check_schedule') {
         const args = call.args as { date: string };
-        const scheduleData = await getSchedule(args.date);
+        let scheduleData: Awaited<ReturnType<typeof getSchedule>>;
+        try {
+            scheduleData = await getSchedule(args.date);
+        } catch (error) {
+            if (!(error instanceof CalendarNotConnectedError)) throw error;
+            await ctx.reply(error.message);
+            return 'complete';
+        }
         const nextResult = await chat.sendMessage([
             { functionResponse: { name: 'check_schedule', response: { schedule: scheduleData } } },
         ]);
@@ -1724,7 +1732,9 @@ export async function handleToolCall(
             return 'complete';
         } catch (error) {
             console.error('Tool Execution Error:', error);
-            await ctx.reply('I had a problem rescheduling that event. Please try again in a moment.');
+            await ctx.reply(error instanceof CalendarNotConnectedError
+                ? error.message
+                : 'I had a problem rescheduling that event. Please try again in a moment.');
             return 'complete';
         }
     } else if (call.name === 'cancel_calendar_event') {
@@ -1771,7 +1781,9 @@ export async function handleToolCall(
             return 'complete';
         } catch (error) {
             console.error('Tool Execution Error:', error);
-            await ctx.reply('I had a problem cancelling that event. Please try again in a moment.');
+            await ctx.reply(error instanceof CalendarNotConnectedError
+                ? error.message
+                : 'I had a problem cancelling that event. Please try again in a moment.');
             return 'complete';
         }
     } else if (call.name === 'log_bulk_expenses') {

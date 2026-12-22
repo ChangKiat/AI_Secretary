@@ -324,5 +324,7 @@ export const users = pgTable('users', {
     /** One-time code shown on the profile page, cleared once used. */
     telegramLinkCode: text('telegram_link_code').unique(),
     telegramLinkCodeExpiresAt: timestamp('telegram_link_code_expires_at', { withTimezone: true }),
+    /** The calendar the bot uses for this account, set by the bot's /calendar command. */
+    googleCalendarId: text('google_calendar_id'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
 });

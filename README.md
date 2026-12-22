@@ -85,6 +85,7 @@ Back up first (Supabase → Database → Backups, or `pg_dump`). Check which col
 33. `migrate-data-ownership.sql` adds an owner to every data table. **Run before deploying the `multi-user` branch of the bot or the Dashboard**, with the apps stopped, and follow [`MULTI_USER.md`](MULTI_USER.md): it needs the owner's `users` row and a session setting. Requires migration 32.
 34. `migrate-per-user-names.sql` makes account names and budget categories unique per user. Run it together with 33, never while an older build is running: older builds can no longer create accounts after it. Requires migration 33. Safe to run twice.
 35. `migrate-health-owner.sql` makes health rows and settings belong to the account instead of the Telegram ID, so an account without Telegram can have them. Run it together with 33 and 34, with the apps stopped: older builds do not see the health rows newer ones add. Requires migration 33. Safe to run twice.
+36. `migrate-per-user-jobs.sql` gives each account its own daily-job record, job times and bot calendar. Run it together with 33 to 35, with the apps stopped and the same session setting as 33: older Dashboards cannot run the daily jobs after it. Requires migration 33. Safe to run twice.
 
 Receipt follow-ups: reply to the original upload or any of the bot's responses for that upload. The bot reloads linked expense/meal rows and the original image/PDF after restart. Meal-selection replies to an expense confirmation go to meal; payment edits still go to expense. Links are scoped to bot, chat, and sender. New uploads create new receipt contexts; unrelated messages without an explicit reply do not guess a receipt. Original Telegram file references and captions are stored server-side (including non-receipt media, since classification happens later). Edits/deletions are reflected on the next follow-up. No duplicate expense is created by a follow-up when an expense is already linked. If the original file cannot be downloaded, the bot uses saved rows and asks when the requested item cannot be identified.
 
@@ -116,6 +117,8 @@ Place `google-credentials.json` in the project root, or set `GOOGLE_CREDENTIALS_
 1. In Google Calendar, share the calendar you want the bot to use with the service account's email (`...@<project>.iam.gserviceaccount.com`), permission **"Make changes to events"**.
 2. Get that calendar's ID: **Settings → [calendar name] → Integrate calendar → Calendar ID** (looks like `xxxx@group.calendar.google.com`).
 3. Set `GOOGLE_CALENDAR_ID` in `.env` to that ID.
+
+That calendar is only for the bot's owner (`MY_TELEGRAM_CHAT_ID`). Everyone else connects their own by sending the bot `/calendar <calendar ID>`: they share the calendar with the service account and put the code the bot gives them in its description. The code is needed because calendar IDs are often just email addresses, so an ID alone must not open someone's calendar. The owner can use `/calendar` too, instead of the setting.
 
 ### 6. Migrate from Google Sheets (one-time)
 

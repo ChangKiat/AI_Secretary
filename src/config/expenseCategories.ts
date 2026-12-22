@@ -92,10 +92,12 @@ export function resolveCategory(input?: string): string {
     if (!trimmed) return fallback;
 
     const lower = trimmed.toLowerCase();
+    // The user's own category first: someone with a "Rent" budget means that one, not Utility.
+    const own = byLower.get(lower);
+    if (own) return own;
     const alias = ALIAS_MAP[lower];
     if (alias) return byLower.get(alias.toLowerCase()) ?? alias;
-
-    return byLower.get(lower) ?? fallback;
+    return fallback;
 }
 
 function titleCaseCategory(name: string): string {
@@ -157,6 +159,12 @@ if (require.main === module) {
         if (!rejected) throw new Error('expected invalid amount rejection');
         if (titleCaseCategory('health care') !== 'Health Care') {
             throw new Error('titleCaseCategory failed');
+        }
+        applyCache([]);
+        if (resolveCategory('rent') !== 'Utility') throw new Error('alias without an own category');
+        applyCache(['Other', 'Rent', 'Utility'].map((category) => ({ category, monthlyBudget: 1 })));
+        if (resolveCategory('rent') !== 'Rent' || resolveCategory('housing') !== 'Utility' || resolveCategory('x') !== 'Other') {
+            throw new Error('own category must win over an alias');
         }
         console.log('expenseCategories budget self-check ok');
     })().catch((e) => {

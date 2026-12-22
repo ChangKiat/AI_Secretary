@@ -74,6 +74,7 @@ import { receiptContext, receiptPromptHint, isReceiptFoodSelection } from './ser
 import { withReceiptTracking } from './receiptTracking';
 import { findUserIdByTelegramId, linkTelegramByCode } from './services/userService';
 import { perUser, runAsUser } from './db/owner';
+import { connectCalendar, disconnectCalendar, getCalendarConnection } from './services/calendarService';
 
 const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN!);
 const MY_CHAT_ID = process.env.MY_TELEGRAM_CHAT_ID!;
@@ -150,6 +151,13 @@ async function handleLinkCommand(ctx: import('telegraf').Context, code: string |
 bot.use(async (ctx, next) => {
     if (!ctx.from) return;
     const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+    // Everyone in a group would read the answers: spending, weight, link codes. Private chats only.
+    if (ctx.chat && ctx.chat.type !== 'private') {
+        if (/^\/link\b/i.test(text) || (ctx.message && ctx.from.id === AUTHORIZED_USER_ID)) {
+            await ctx.reply('Please message me in a private chat. I do not answer in groups, because everyone here could read it.');
+        }
+        return;
+    }
     const linkCommand = /^\/link(?:@\w+)?(?:\s+(\S+))?\s*$/i.exec(text);
     if (linkCommand) {
         await handleLinkCommand(ctx, linkCommand[1]);
@@ -212,6 +220,57 @@ bot.command('reset', async (ctx) => {
     await ctx.reply('Conversation reset. How can I help?');
 });
 
+const CALENDAR_ID_HELP =
+    'Find the calendar ID in Google Calendar: Settings → your calendar → Integrate calendar. ' +
+    'For your main calendar it is your Gmail address.';
+
+// Plain text replies: a "_" in an email address would break Markdown.
+bot.command('calendar', async (ctx) => {
+    const id = ctx.message.text.split(/\s+/)[1];
+    try {
+        if (!id) {
+            const connection = await getCalendarConnection();
+            const now = !connection
+                ? 'No Google Calendar is connected.'
+                : connection.from === 'user'
+                  ? `Connected to ${connection.id}. To disconnect it, send /calendar off.`
+                  : 'You are using the calendar set up on the server.';
+            await ctx.reply(`${now}\n\nTo connect a calendar, send /calendar followed by its ID.\n${CALENDAR_ID_HELP}`);
+            return;
+        }
+        if (id.toLowerCase() === 'off') {
+            await disconnectCalendar();
+            const remaining = await getCalendarConnection();
+            await ctx.reply(
+                'No calendar of your own is connected now. Existing events are unchanged.' +
+                    // The owner falls back to the server's calendar.
+                    (remaining && process.env.GOOGLE_CALENDAR_ID
+                        ? ' The bot uses the calendar set up on the server (GOOGLE_CALENDAR_ID).'
+                        : ' Connect one with /calendar before adding events.')
+            );
+            return;
+        }
+        const result = await connectCalendar(id);
+        if (result.status === 'connected') {
+            await ctx.reply(`✅ Connected to "${result.name}". You can remove the code from its description now.`);
+        } else if (result.status === 'invalid_id') {
+            await ctx.reply(`That does not look like a calendar ID. ${CALENDAR_ID_HELP}`);
+        } else {
+            await ctx.reply(
+                `Not connected yet. In Google Calendar, open Settings → your calendar, then:\n\n` +
+                    `1. Under "Share with specific people", add ${result.botEmail ?? "the bot's service account email"} ` +
+                    `with the permission "Make changes to events".\n` +
+                    `2. Put this code anywhere in the calendar's description: ${result.code}\n` +
+                    `3. Send /calendar ${id} again. It can take a minute for Google to show the changes.\n\n` +
+                    `The code proves the calendar is yours.`
+            );
+        }
+    } catch (error) {
+        console.error('Calendar connection failed:', error);
+        await ctx.reply('Could not check that calendar right now. Try again in a minute.');
+    }
+});
+
 bot.command('settargets', async (ctx) => {
     const parts = ctx.message.text.replace('/settargets', '').trim().split(/\s+/);
     if (parts.length < 4) {
@@ -254,7 +313,7 @@ async function main() {
     }
     if (!process.env.GOOGLE_CALENDAR_ID) {
         console.warn(
-            "⚠️ GOOGLE_CALENDAR_ID is not set: calendar events go to the service account's private calendar, which you can't see."
+            "⚠️ GOOGLE_CALENDAR_ID is not set: your calendar events go to the service account's private calendar, which you can't see, unless you connect one with /calendar."
         );
     }
 
@@ -915,7 +974,7 @@ bot.on(message('voice'), async (ctx) => {
                 await ctx.reply("Sorry, I couldn't hear that clearly.");
                 return;
             }
-            console.log('🎙️ Voice transcript:', transcript);
+            console.log(`🎙️ Voice note transcribed: ${transcript.length} characters`);
             await routeAndExecute(ctx, ctx.from.id, transcript, [], { isVoiceInput: true });
             return;
         }

@@ -31,6 +31,8 @@ const OWNED = {
     userSettings: 'user_settings',
     bodyWeightLogs: 'body_weight_logs',
     dailyActivityLogs: 'daily_activity_logs',
+    scheduledJobRuns: 'scheduled_job_runs',
+    schedulerSettings: 'scheduler_settings',
 };
 const READS = new Set(['from', 'innerJoin', 'leftJoin', 'rightJoin', 'fullJoin', 'update', 'delete']);
 
