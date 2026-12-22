@@ -19,7 +19,11 @@ indexes. The corresponding Drizzle fields are present in both repositories.
 6. On the same connection, run `migrate-per-user-names.sql`, `migrate-health-owner.sql`
    and `migrate-per-user-jobs.sql`. For the mobile
    server, also run `MobileApp/server/sql/migrate-bill-splits.sql`.
-7. Deploy the `multi-user` branches and the mobile server. Not earlier: their code
+7. Run `migrate-owner-required.sql` last. From here the database refuses rows without an
+   owner and links to another account's rows, so older builds can no longer add anything.
+   If it stops, it lists the rows in the way and has added no rule: set their `user_id`
+   (or delete them) and run it again. It needs PostgreSQL 15 or newer.
+8. Deploy the `multi-user` branches and the mobile server. Not earlier: their code
    reads `user_id`, so pages fail without the column.
 
 The migration is transactional,
@@ -31,12 +35,11 @@ A bill split takes its expense's owner, and each share its split's owner.
 Unmatched health/documents remain unassigned for manual review, never silently
 assigned to another person. Optional tax, asset and bill
 split tables are skipped with a notice if absent. If they are
-created later, the Dashboard's and mobile server's own scripts add the column.
+created later, the Dashboard's and mobile server's own scripts add the column; then run
+`migrate-owner-required.sql` again, or those tables stay without the rules.
 
-Not covered on purpose: `telegram_receipts` is keyed by Telegram ID.
-
-This is a transition schema: old writes still leave `user_id` null. Re-run the
-backfill under a write freeze before the final cutover. If it then stops on a
+Until step 7 this is a transition schema: old writes still leave `user_id` null. Run
+steps 5 to 7 in one go, with the apps stopped. If it then stops on a
 `..._owner_date` or `user_settings_user` constraint, an older app added a second row
 for the same person and day (or second settings): nothing was changed, so keep one of
 the two rows and run it again. Do not run this backfill
@@ -56,6 +59,12 @@ Done: every table with a `user_id`, in the bot, the Dashboard and the mobile ser
 salary in `user_settings`. Linked records must be the user's own: an expense's trip,
 an income's or holding buy's expense, a bill's holding, a service item's visit and a
 receipt's tax claim.
+
+The database enforces the same (`migrate-owner-required.sql`): `user_id` is required on every
+table, and each link is a foreign key on the pair (id, `user_id`). A new owned table needs a
+`NOT NULL` owner and such links; add it to that file's lists. Accounts and categories are
+linked by name, not id: the database cannot check those, but each name is only ever looked up
+in the user's own list.
 
 Health rows used to be found by `telegram_user_id`. The bot and the Dashboard now use
 `user_id` only and leave `telegram_user_id` empty on new rows, so unlinking or
@@ -92,7 +101,6 @@ The bot answers in private chats only.
 - AI use, uploads and API requests have no limit per person.
 - The `meal-photos` bucket is public: anyone with a link can open a photo.
 - Failed database queries are logged with their values, so logs hold personal data.
-- `telegram_receipts` follows the Telegram account, not the user, if Telegram is relinked.
 - The bot's `/link` reply still says it is not open to new accounts.
 
 ## Remaining before enabling other users
@@ -102,12 +110,13 @@ The bot answers in private chats only.
 2. Scope every read/update/delete and supply `user_id` on every insert, including
    finance caches, account balance queries, receipts, exports and background jobs.
    Check ownership of referenced IDs (trip, account, holding, claim, etc.).
-3. Add composite foreign keys to prevent cross-user relationships.
-4. Backfill under a write freeze, resolve unassigned rows, enforce NOT NULL, and
+3. Done in `migrate-owner-required.sql`: composite foreign keys prevent cross-user
+   relationships, and `user_id` is NOT NULL.
+4. Backfill under a write freeze, resolve unassigned rows, and
    test two users with identical account/category names and concurrent requests.
 5. Only then enable new users in Dashboard and the bot, with per-user finance
    models/caches and per-user scheduled billing and notification destinations.
 
 Local migration regression test (requires the existing local Postgres on 5433):
-`node scripts/test-data-ownership.mjs`. It uses an isolated schema and synthetic
-data; it does not connect to the production database.
+`node scripts/test-data-ownership.mjs` and `node scripts/test-owner-required.mjs`. They use an
+isolated schema and synthetic data; they do not connect to the production database.

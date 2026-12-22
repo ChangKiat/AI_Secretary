@@ -311,7 +311,8 @@ CREATE INDEX IF NOT EXISTS meals_receipt_id_idx ON meals(receipt_id);
 ALTER TABLE telegram_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE telegram_receipt_messages ENABLE ROW LEVEL SECURITY;
 
--- Multi-user accounts and row owners (migrate-users.sql, migrate-data-ownership.sql).
+-- Multi-user accounts and row owners (migrate-users.sql, migrate-data-ownership.sql). Run
+-- migrate-owner-required.sql last: it makes the owner required and ties linked rows to one account.
 CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     email TEXT NOT NULL UNIQUE,
@@ -330,7 +331,7 @@ BEGIN
         'trips', 'expenses', 'incomes', 'budgets', 'fixed_expenses', 'loan_payments',
         'interest_schedules', 'payment_accounts', 'investment_instruments', 'investment_events',
         'investment_lots', 'car_service_visits', 'car_service_items', 'workouts', 'meals',
-        'user_settings', 'body_weight_logs', 'daily_activity_logs'
+        'user_settings', 'body_weight_logs', 'daily_activity_logs', 'telegram_receipts'
     ] LOOP
         EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)', t);
         EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (user_id)', t || '_user_id_idx', t);

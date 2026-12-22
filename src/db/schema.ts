@@ -11,6 +11,7 @@ export const telegramMessageClaims = pgTable('telegram_message_claims', {
 
 export const telegramReceipts = pgTable('telegram_receipts', {
     id: serial('id').primaryKey(),
+    userId: integer('user_id').notNull().references(() => users.id),
     botId: bigint('bot_id', { mode: 'number' }).notNull(),
     chatId: bigint('chat_id', { mode: 'number' }).notNull(),
     telegramUserId: bigint('telegram_user_id', { mode: 'number' }).notNull(),
@@ -28,9 +29,14 @@ export const telegramReceiptMessages = pgTable('telegram_receipt_messages', {
     receiptId: integer('receipt_id').notNull().references(() => telegramReceipts.id),
 }, (t) => [primaryKey({ columns: [t.botId, t.chatId, t.messageId] })]);
 
+/**
+ * Every row belongs to an account. A link between two owned tables is the pair (id, user_id) in the
+ * database, so it cannot point at another account's row; references() below shows the id only
+ * (AI Agent/scripts/migrate-owner-required.sql).
+ */
 export const trips = pgTable('trips', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     name: text('name').notNull(),
     startDate: text('start_date'),
     endDate: text('end_date'),
@@ -42,7 +48,7 @@ export const trips = pgTable('trips', {
 export const expenses = pgTable('expenses', {
     id: serial('id').primaryKey(),
     receiptId: integer('receipt_id').references(() => telegramReceipts.id),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     date: text('date').notNull(),
     amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
     currency: text('currency').default('MYR').notNull(),
@@ -60,7 +66,7 @@ export const expenses = pgTable('expenses', {
 
 export const incomes = pgTable('incomes', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     date: text('date').notNull(),
     amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
     currency: text('currency').default('MYR').notNull(),
@@ -80,7 +86,7 @@ export const incomes = pgTable('incomes', {
 
 export const budgets = pgTable('budgets', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     category: text('category').notNull(),
     monthlyBudget: numeric('monthly_budget', { precision: 12, scale: 2 }).notNull(),
     currency: text('currency').default('MYR').notNull(),
@@ -88,7 +94,7 @@ export const budgets = pgTable('budgets', {
 
 export const fixedExpenses = pgTable('fixed_expenses', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     dayOfMonth: integer('day_of_month').notNull(),
     amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
     frequencyMonths: integer('frequency_months').default(1).notNull(),
@@ -117,7 +123,7 @@ export const fixedExpenses = pgTable('fixed_expenses', {
 
 export const loanPayments = pgTable('loan_payments', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     fixedExpenseId: integer('fixed_expense_id')
         .notNull()
         .references(() => fixedExpenses.id),
@@ -133,7 +139,7 @@ export const loanPayments = pgTable('loan_payments', {
 /** daily | monthly */
 export const interestSchedules = pgTable('interest_schedules', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     paymentMethod: text('payment_method').notNull(),
     frequency: text('frequency').notNull(),
     dayOfMonth: integer('day_of_month'),
@@ -147,7 +153,7 @@ export const interestSchedules = pgTable('interest_schedules', {
 
 export const paymentAccounts = pgTable('payment_accounts', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     name: text('name').notNull(),
     accountType: text('account_type').default('account').notNull(),
     initialBalance: numeric('initial_balance', { precision: 12, scale: 2 }).default('0').notNull(),
@@ -161,7 +167,7 @@ export const paymentAccounts = pgTable('payment_accounts', {
 
 export const workouts = pgTable('workouts', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
     date: text('date').notNull(),
     exercise: text('exercise').notNull(),
@@ -182,7 +188,7 @@ export const workouts = pgTable('workouts', {
 export const meals = pgTable('meals', {
     id: serial('id').primaryKey(),
     receiptId: integer('receipt_id').references(() => telegramReceipts.id),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
     date: text('date').notNull(),
     mealType: text('meal_type'),
@@ -196,7 +202,7 @@ export const meals = pgTable('meals', {
 });
 
 export const userSettings = pgTable('user_settings', {
-    userId: integer('user_id').references(() => users.id).unique('user_settings_user'),
+    userId: integer('user_id').notNull().references(() => users.id).unique('user_settings_user'),
     telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique('user_settings_telegram_user'),
     dailyProteinTargetG: numeric('daily_protein_target_g', { precision: 8, scale: 2 }).default('150').notNull(),
     dailyCalorieTarget: numeric('daily_calorie_target', { precision: 8, scale: 2 }).default('2200').notNull(),
@@ -215,7 +221,7 @@ export const bodyWeightLogs = pgTable(
     'body_weight_logs',
     {
         id: serial('id').primaryKey(),
-        userId: integer('user_id').references(() => users.id),
+        userId: integer('user_id').notNull().references(() => users.id),
         telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
         date: text('date').notNull(),
         weightKg: numeric('weight_kg', { precision: 6, scale: 2 }).notNull(),
@@ -228,7 +234,7 @@ export const dailyActivityLogs = pgTable(
     'daily_activity_logs',
     {
         id: serial('id').primaryKey(),
-        userId: integer('user_id').references(() => users.id),
+        userId: integer('user_id').notNull().references(() => users.id),
         telegramUserId: bigint('telegram_user_id', { mode: 'number' }),
         date: text('date').notNull(),
         steps: integer('steps').notNull(),
@@ -240,7 +246,7 @@ export const dailyActivityLogs = pgTable(
 /** equity | fund | fd | other */
 export const investmentInstruments = pgTable('investment_instruments', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     paymentAccountId: integer('payment_account_id')
         .notNull()
         .references(() => paymentAccounts.id),
@@ -261,7 +267,7 @@ export const investmentInstruments = pgTable('investment_instruments', {
 /** buy | sell | dividend | interest | fee | price_mark */
 export const investmentEvents = pgTable('investment_events', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     instrumentId: integer('instrument_id')
         .notNull()
         .references(() => investmentInstruments.id),
@@ -279,7 +285,7 @@ export const investmentEvents = pgTable('investment_events', {
 
 export const investmentLots = pgTable('investment_lots', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     instrumentId: integer('instrument_id')
         .notNull()
         .references(() => investmentInstruments.id),
@@ -294,7 +300,7 @@ export const investmentLots = pgTable('investment_lots', {
 /** Material | Lubricants | Labour | Other */
 export const carServiceVisits = pgTable('car_service_visits', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     visitType: text('visit_type', { enum: ['Normal service', 'Accessory repair'] }).notNull().default('Normal service'),
     date: text('date').notNull(),
     odometerKm: integer('odometer_km'),
@@ -304,7 +310,7 @@ export const carServiceVisits = pgTable('car_service_visits', {
 
 export const carServiceItems = pgTable('car_service_items', {
     id: serial('id').primaryKey(),
-    userId: integer('user_id').references(() => users.id),
+    userId: integer('user_id').notNull().references(() => users.id),
     visitId: integer('visit_id')
         .notNull()
         .references(() => carServiceVisits.id, { onDelete: 'cascade' }),

@@ -22,6 +22,8 @@ async function main() {
         const migration = await readFile('scripts/migrate-telegram-receipts.sql', 'utf8');
         await client.unsafe(migration);
         await client.unsafe(migration);
+        await assert.rejects(checkReceiptSchema(drizzle(client)), 'needs migrate-owner-required.sql');
+        await client`ALTER TABLE telegram_receipts ADD COLUMN user_id INTEGER NOT NULL`;
         await checkReceiptSchema(drizzle(client));
         let store = createReceiptStore(drizzle(client));
         const owner = { botId: 1, chatId: -1001234567890, userId: 42 };
@@ -70,6 +72,13 @@ async function main() {
         assert.equal(await store.find({ ...owner, userId: 99 }, 10), undefined);
         assert.equal(await store.find({ ...owner, chatId: 99 }, 10), undefined);
         assert.equal(await store.find({ ...owner, botId: 99 }, 10), undefined);
+        // The same Telegram account, later connected to another Dashboard account.
+        await runAsUser(8, async () => {
+            assert.equal(await store.find(owner, 10), undefined);
+            await store.link(owner, 900, firstReceipt);
+            await assert.rejects(store.create({ ...owner, messageId: 10, caption: '', fileId: 'f', mimeType: 'm', sentAt: 's' }));
+        });
+        assert.equal(await store.find(owner, 900), undefined);
         await store.link({ ...owner, userId: 99 }, 900, firstReceipt);
         assert.equal(await store.find(owner, 900), undefined);
 

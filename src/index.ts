@@ -69,7 +69,7 @@ import { isReceiptMealQuestion } from './routing/receiptReply';
 import { requireDb } from './db/client';
 import { createMessageClaimStore, checkMessageClaimSchema } from './services/messageClaimStore';
 import { runMessageOnce, runToolWithoutReplay, hasAttemptedTool, INTERRUPTED_MESSAGE_REPLY } from './services/messageDedup';
-import { createReceiptStore, checkReceiptSchema } from './services/receiptStore';
+import { createReceiptStore, checkReceiptSchema, warnIfOwnersOptional } from './services/receiptStore';
 import { receiptContext, receiptPromptHint, isReceiptFoodSelection } from './services/receiptContext';
 import { withReceiptTracking } from './receiptTracking';
 import { findUserIdByTelegramId, linkTelegramByCode } from './services/userService';
@@ -297,6 +297,7 @@ bot.command('settargets', async (ctx) => {
 async function main() {
     await checkMessageClaimSchema(requireDb());
     await checkReceiptSchema(requireDb());
+    await warnIfOwnersOptional(requireDb());
     const ownerId = await findUserIdByTelegramId(AUTHORIZED_USER_ID);
     if (ownerId === null) {
         // Start anyway: /link is how the account gets connected.

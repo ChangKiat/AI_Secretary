@@ -33,6 +33,7 @@ const OWNED = {
     dailyActivityLogs: 'daily_activity_logs',
     scheduledJobRuns: 'scheduled_job_runs',
     schedulerSettings: 'scheduler_settings',
+    telegramReceipts: 'telegram_receipts',
 };
 const READS = new Set(['from', 'innerJoin', 'leftJoin', 'rightJoin', 'fullJoin', 'update', 'delete']);
 
