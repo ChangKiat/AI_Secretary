@@ -191,8 +191,11 @@ const RECEIPT_CAPTION_KEYWORDS =
 const OTHER_DAY_CAPTION =
     /\b(yesterday|ytd|ytdy|last\s+night|tomorrow|tmr|tmrw|\d{4}-\d{2}-\d{2})\b/i;
 
-function resolveLogDate(argsDate: string | undefined, options?: ToolCallOptions): string {
-    const today = todayISO();
+export function resolveLogDate(
+    argsDate: string | undefined,
+    options?: ToolCallOptions,
+    today: string = todayISO()
+): string {
     const caption = options?.userCaption ?? '';
 
     // A caption that mixes days ("Yesterday workout … Today lunch …") must keep the
