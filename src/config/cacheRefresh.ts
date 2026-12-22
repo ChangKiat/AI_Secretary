@@ -8,6 +8,7 @@ import {
 } from './paymentMethods';
 import { getExpenseCategoryNames, loadExpenseCategories } from './expenseCategories';
 import type { PaymentAccount } from '../services/paymentAccountService';
+import { perUser } from '../db/owner';
 
 /**
  * Payment accounts and expense categories are edited on the Dashboard while the bot runs.
@@ -25,10 +26,13 @@ const FORCED_RELOAD_MIN_INTERVAL_MS = 5_000;
 type FinanceNamesListener = () => void;
 
 const listeners = new Set<FinanceNamesListener>();
-let lastAttemptAt = 0;
-let inFlight: Promise<boolean> | null = null;
-/** Signature of the names the current Gemini models were built from; set by the first refresh. */
-let builtSignature: string | undefined;
+/** Each user has their own accounts, categories and models, so their own reload state too. */
+const refreshState = perUser(() => ({
+    lastAttemptAt: 0,
+    inFlight: null as Promise<boolean> | null,
+    /** Signature of the names the user's current models were built from; set by the first refresh. */
+    builtSignature: undefined as string | undefined,
+}));
 
 /**
  * allSettled, not all: a failed loader leaves its own cache untouched (neither loader applies a
@@ -55,13 +59,14 @@ function namesSignature(): string {
  * that happened elsewhere, e.g. upsertBudget reloading the categories after adding one.
  */
 function syncNames(): boolean {
+    const state = refreshState();
     const current = namesSignature();
-    if (builtSignature === undefined) {
-        builtSignature = current;
+    if (state.builtSignature === undefined) {
+        state.builtSignature = current;
         return false;
     }
-    if (current === builtSignature) return false;
-    builtSignature = current;
+    if (current === state.builtSignature) return false;
+    state.builtSignature = current;
     for (const listener of listeners) {
         try {
             listener();
@@ -109,7 +114,7 @@ async function reload(): Promise<boolean> {
 }
 
 /**
- * Runs `listener` whenever refreshFinanceCaches() sees the account or category names change
+ * Runs `listener`, as the user concerned, whenever refreshFinanceCaches() sees the account or category names change
  * (index.ts rebuilds its Gemini models and drops cached domain chats). Returns an unsubscribe.
  */
 export function onFinanceNamesChanged(listener: FinanceNamesListener): () => void {
@@ -127,16 +132,17 @@ export function onFinanceNamesChanged(listener: FinanceNamesListener): () => voi
  * changed since the models were built; the onFinanceNamesChanged listeners have run by then.
  */
 export function refreshFinanceCaches(options: { force?: boolean } = {}): Promise<boolean> {
-    if (inFlight) return inFlight;
+    const state = refreshState();
+    if (state.inFlight) return state.inFlight;
     const minAge = options.force ? FORCED_RELOAD_MIN_INTERVAL_MS : FINANCE_CACHE_TTL_MS;
-    if (Date.now() - lastAttemptAt < minAge) return Promise.resolve(syncNames());
-    lastAttemptAt = Date.now();
+    if (Date.now() - state.lastAttemptAt < minAge) return Promise.resolve(syncNames());
+    state.lastAttemptAt = Date.now();
     // First refresh: the caches still hold what startup loaded and built the models from.
-    if (builtSignature === undefined) builtSignature = namesSignature();
-    inFlight = reload().finally(() => {
-        inFlight = null;
+    if (state.builtSignature === undefined) state.builtSignature = namesSignature();
+    state.inFlight = reload().finally(() => {
+        state.inFlight = null;
     });
-    return inFlight;
+    return state.inFlight;
 }
 
 /**
@@ -201,12 +207,12 @@ if (require.main === module) {
         assert((await refreshFinanceCaches()) === false && loads === 1, 'within the TTL nothing reloads');
         assert((await refreshFinanceCaches({ force: true })) === false && loads === 1, 'force honours the 5s floor');
 
-        lastAttemptAt = 0;
+        refreshState().lastAttemptAt = 0;
         next = [account(1, 'Cash'), account(2, 'Maybank Visa')];
         const [a, b] = await Promise.all([refreshFinanceCaches(), refreshFinanceCaches()]);
         assert(a && b && loads === 2 && notified === 1, 'concurrent callers share one load and one notification');
 
-        lastAttemptAt = 0;
+        refreshState().lastAttemptAt = 0;
         next = new Error('db down');
         assert((await refreshFinanceCaches()) === false && loads === 3, 'failed load reports no change');
         assert(resolvePaymentMethodMatch('Maybank Visa').name === 'Maybank Visa', 'failed load keeps the old cache');
@@ -215,7 +221,7 @@ if (require.main === module) {
         assert((await refreshFinanceCaches()) === true && notified === 2, 'out-of-band cache change is reported');
         assert(loads === 3, 'out-of-band check does not reload');
 
-        lastAttemptAt = Date.now() - FORCED_RELOAD_MIN_INTERVAL_MS - 1;
+        refreshState().lastAttemptAt = Date.now() - FORCED_RELOAD_MIN_INTERVAL_MS - 1;
         next = [account(1, 'Cash'), account(3, 'GX Bank')];
         assert((await resolvePaymentMethodFresh('Cash')) === 'Cash' && loads === 3, 'resolved input does not reload');
         assert((await resolvePaymentMethodFresh('  ')) === null && loads === 3, 'empty input does not reload');
@@ -224,7 +230,7 @@ if (require.main === module) {
         assert((await resolvePaymentMethodFresh('Nope Card')) === null && loads === 4, 'second miss within 5s does not reload');
 
         // A hung load is abandoned after the timeout: callers resolve, the cache is kept.
-        lastAttemptAt = 0;
+        refreshState().lastAttemptAt = 0;
         reloadTimeoutMs = 30;
         loadAll = () => {
             loads++;
@@ -233,7 +239,7 @@ if (require.main === module) {
         const hungStart = Date.now();
         assert((await refreshFinanceCaches()) === false && loads === 5, 'a hung load reports no change');
         assert(Date.now() - hungStart < 1_000, 'a hung load is abandoned after the timeout');
-        assert(inFlight === null, 'an abandoned load frees the next refresh');
+        assert(refreshState().inFlight === null, 'an abandoned load frees the next refresh');
         assert(resolvePaymentMethodMatch('GX Bank').name === 'GX Bank', 'an abandoned load keeps the cache');
         console.log('cacheRefresh self-check ok');
     })().catch((error) => {

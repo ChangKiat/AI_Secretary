@@ -2,6 +2,7 @@ import {
     listAllPaymentAccounts,
     type PaymentAccount,
 } from '../services/paymentAccountService';
+import { perUser } from '../db/owner';
 
 /** Maps common nicknames → canonical account name (resolved via nameByLower when present). */
 const ALIAS_MAP: Record<string, string> = {
@@ -23,21 +24,24 @@ const ALIAS_MAP: Record<string, string> = {
 
 const NOISE_TOKENS = new Set(['a', 'an', 'the', 'my', 'via', 'with', 'from', 'on', 'using']);
 
-let cachedAccounts: PaymentAccount[] = [];
-/** Active accounts only. */
-let nameByLower = new Map<string, string>();
-/** Deactivated accounts (minus any name an active account also uses). */
-let inactiveNameByLower = new Map<string, string>();
-let paymentMethodDescription = '';
-let expensePaymentMethodDescription = '';
 export interface PaymentSignalTerms {
     /** Every account name, active and deactivated. */
     accountNames: readonly string[];
     /** The nicknames resolvePaymentMethod understands ("tng", "world card"). */
     nicknames: readonly string[];
 }
-/** Replaced (a new object) on each cache load. */
-let paymentSignalTerms: PaymentSignalTerms = { accountNames: [], nicknames: Object.keys(ALIAS_MAP) };
+
+const cache = perUser(() => ({
+    accounts: [] as PaymentAccount[],
+    /** Active accounts only. */
+    nameByLower: new Map<string, string>(),
+    /** Deactivated accounts (minus any name an active account also uses). */
+    inactiveNameByLower: new Map<string, string>(),
+    paymentMethodDescription: '',
+    expensePaymentMethodDescription: '',
+    /** Replaced (a new object) on each cache load. */
+    signalTerms: { accountNames: [], nicknames: Object.keys(ALIAS_MAP) } as PaymentSignalTerms,
+}));
 
 function namesForDescription(accounts: PaymentAccount[]): string {
     return accounts.map((a) => a.name).join(', ');
@@ -46,27 +50,29 @@ function namesForDescription(accounts: PaymentAccount[]): string {
 /** Takes active and inactive accounts; caches and returns the active ones. */
 function applyCache(allAccounts: PaymentAccount[]): PaymentAccount[] {
     const accounts = allAccounts.filter((account) => account.active);
-    cachedAccounts = accounts;
-    nameByLower = new Map(accounts.map((account) => [account.name.toLowerCase(), account.name]));
-    inactiveNameByLower = new Map(
+    const state = cache();
+    state.accounts = accounts;
+    const nameByLower = new Map(accounts.map((account) => [account.name.toLowerCase(), account.name]));
+    state.nameByLower = nameByLower;
+    state.inactiveNameByLower = new Map(
         allAccounts
             .filter((account) => !account.active && !nameByLower.has(account.name.toLowerCase()))
             .map((account) => [account.name.toLowerCase(), account.name])
     );
-    paymentSignalTerms = {
+    state.signalTerms = {
         accountNames: allAccounts.map((account) => account.name),
         nicknames: Object.keys(ALIAS_MAP),
     };
     const spendable = accounts.filter((a) => a.accountType !== 'investment');
-    paymentMethodDescription =
+    state.paymentMethodDescription =
         accounts.length > 0
             ? `Optional. Use one of: ${namesForDescription(accounts)}. Omit if unknown.`
             : 'Optional. Configure payment accounts in the Dashboard Setup tab. Omit if unknown.';
-    expensePaymentMethodDescription =
+    state.expensePaymentMethodDescription =
         spendable.length > 0
             ? `Optional. Use one of: ${namesForDescription(spendable)}. Omit if unknown. Do not use investment accounts for expenses.`
             : 'Optional. Configure payment accounts in the Dashboard Setup tab. Omit if unknown.';
-    return cachedAccounts;
+    return accounts;
 }
 
 /**
@@ -103,6 +109,7 @@ function accountMatchesTokens(accountLower: string, inputTokens: string[]): bool
 /** Active accounts whose tokens cover every input token, sorted by name. */
 function fuzzyCandidates(lower: string): string[] {
     const inputTokens = tokenize(lower);
+    const { nameByLower } = cache();
     if (inputTokens.length === 0 || nameByLower.size === 0) return [];
     return [...nameByLower.entries()]
         .filter(([accountLower]) => accountMatchesTokens(accountLower, inputTokens))
@@ -138,6 +145,7 @@ export function resolvePaymentMethodMatch(input?: string | null): PaymentMethodR
     const trimmed = input?.trim();
     if (!trimmed) return { name: null, match: 'unknown' };
 
+    const { nameByLower, inactiveNameByLower } = cache();
     const lower = trimmed.toLowerCase().replace(/\s+/g, ' ');
     const exact = nameByLower.get(lower);
     if (exact) return { name: exact, match: 'exact' };
@@ -185,13 +193,13 @@ export function paymentMethodsMatch(stored: string | null | undefined, filter: s
 
 /** Full list including investment (income / transfers). */
 export function getPaymentMethodDescription(): string {
-    return paymentMethodDescription || 'Optional payment account name. Omit if unknown.';
+    return cache().paymentMethodDescription || 'Optional payment account name. Omit if unknown.';
 }
 
 /** Expense-facing list without investment accounts. */
 export function getExpensePaymentMethodDescription(): string {
     return (
-        expensePaymentMethodDescription ||
+        cache().expensePaymentMethodDescription ||
         'Optional payment account name. Omit if unknown. Do not use investment accounts for expenses.'
     );
 }
@@ -202,7 +210,7 @@ export function paymentMethodBucket(stored: string | null | undefined): string {
 
 /** Active account names, sorted (income, transfers, summary filters): the "known" list for an unmatched name. */
 export function getPaymentAccountNames(): string[] {
-    return cachedAccounts.map((a) => a.name).sort((a, b) => a.localeCompare(b));
+    return cache().accounts.map((a) => a.name).sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -210,12 +218,12 @@ export function getPaymentAccountNames(): string[] {
  * payment account" signal from these. The same object comes back until the next cache load.
  */
 export function getPaymentSignalTerms(): PaymentSignalTerms {
-    return paymentSignalTerms;
+    return cache().signalTerms;
 }
 
 /** Active non-investment account names, sorted: what an expense can be paid from. */
 export function getExpensePaymentAccountNames(): string[] {
-    return cachedAccounts
+    return cache().accounts
         .filter((a) => a.accountType !== 'investment')
         .map((a) => a.name)
         .sort((a, b) => a.localeCompare(b));

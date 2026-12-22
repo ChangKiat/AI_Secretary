@@ -7,6 +7,7 @@ import {
     setPaymentAccountsCache,
 } from '../config/paymentMethods';
 import { requireDb } from '../db/client';
+import { ownedBy } from '../db/owner';
 import { expenses, incomes, investmentEvents } from '../db/schema';
 import type { PaymentAccount } from './paymentAccountService';
 
@@ -331,7 +332,7 @@ export async function appendReimbursements(
 // ponytail: most recent expense whose description contains keyword; upgrade path = explicit expense id
 export async function findRecentExpenseByDescription(keyword: string): Promise<number | null> {
     const db = requireDb();
-    const rows = await db.select().from(expenses);
+    const rows = await db.select().from(expenses).where(ownedBy(expenses));
     const lower = keyword.toLowerCase();
     const matches = rows
         .filter((r) => r.description.toLowerCase().includes(lower))
@@ -378,7 +379,7 @@ export function parseExpenseIdFromBotReply(text: string): number | null {
 
 export async function expenseExists(id: number): Promise<boolean> {
     const db = requireDb();
-    const rows = await db.select({ id: expenses.id }).from(expenses).where(eq(expenses.id, id));
+    const rows = await db.select({ id: expenses.id }).from(expenses).where(and(ownedBy(expenses), eq(expenses.id, id)));
     return rows.length > 0;
 }
 

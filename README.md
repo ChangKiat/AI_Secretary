@@ -41,7 +41,7 @@ For `DATABASE_URL`, open Supabase → **Project Settings → Database** and copy
 
 The bot and the Dashboard share one database, and all of its SQL lives in `scripts/` in this repo. Run it in the Supabase SQL Editor.
 
-- **New database:** run [`scripts/init-db.sql`](scripts/init-db.sql). It creates every table, column, index and default row that the bot and the Dashboard use, and is safe to run twice.
+- **New database:** run [`scripts/init-db.sql`](scripts/init-db.sql). It creates the shared tables, columns and indexes, and is safe to run twice. For the Dashboard, then run these from `Dashboard/scripts`, in this order: `migrate-assets.sql`, `migrate-tax-relief.sql`, `migrate-tax-relief-documents.sql`, `migrate-recurring-fx.sql`, `migrate-scheduler-settings.sql`. Default accounts and categories are added for each user on first use. Then sign in to the Dashboard with an `AUTH_ALLOWED_EMAILS` account: that creates the owner's account, which the bot and the scripts need.
 - **Upgrading an existing database:** run only the `scripts/migrate-*.sql` files you are missing, in the order below.
 - **Never run `drizzle-kit push` against the shared database.** It drops columns, tables and indexes that the Dashboard relies on (the Agent and Dashboard share one DB).
 
@@ -83,6 +83,7 @@ Back up first (Supabase → Database → Backups, or `pg_dump`). Check which col
 31. `migrate-car-repair-odometer.sql` allows accessory repairs without a mileage reading. Requires migration 30.
 32. `migrate-users.sql` adds the accounts table. Safe to run twice.
 33. `migrate-data-ownership.sql` adds an owner to every data table. **Run before deploying the `multi-user` branch of the bot or the Dashboard**, with the apps stopped, and follow [`MULTI_USER.md`](MULTI_USER.md): it needs the owner's `users` row and a session setting. Requires migration 32.
+34. `migrate-per-user-names.sql` makes account names and budget categories unique per user. Run it together with 33, never while an older build is running: older builds can no longer create accounts after it. Requires migration 33. Safe to run twice.
 
 Receipt follow-ups: reply to the original upload or any of the bot's responses for that upload. The bot reloads linked expense/meal rows and the original image/PDF after restart. Meal-selection replies to an expense confirmation go to meal; payment edits still go to expense. Links are scoped to bot, chat, and sender. New uploads create new receipt contexts; unrelated messages without an explicit reply do not guess a receipt. Original Telegram file references and captions are stored server-side (including non-receipt media, since classification happens later). Edits/deletions are reflected on the next follow-up. No duplicate expense is created by a follow-up when an expense is already linked. If the original file cannot be downloaded, the bot uses saved rows and asks when the requested item cannot be identified.
 

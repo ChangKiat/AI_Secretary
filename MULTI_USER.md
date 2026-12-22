@@ -16,7 +16,8 @@ indexes. The corresponding Drizzle fields are present in both repositories.
    `SELECT set_config('app.legacy_owner_email', 'owner@example.com', false);`
 5. Run `migrate-data-ownership.sql`. If it stops on a lock timeout, nothing was
    changed; find what is still connected and run it again.
-6. Deploy the `multi-user` branches. Not earlier: their code reads `user_id`, so
+6. Run `migrate-per-user-names.sql`.
+7. Deploy the `multi-user` branches. Not earlier: their code reads `user_id`, so
    pages fail without the column.
 
 The migration is transactional,
@@ -38,6 +39,24 @@ backfill under a write freeze before the final cutover. Do not run this backfill
 after enabling multiple writers. Do not add a default that assigns new rows to
 the original owner.
 
+## Whose data a query touches
+
+Requests, bot messages and jobs run inside `runAsUser(users.id, ...)` (`db/owner.ts`).
+Queries on owned tables use `ownedBy(table)`, inserts set `userId: currentUserId()`,
+and both throw when there is no current user. Account and category caches, and the
+bot's AI models, are kept per user. `npm run check:ownership` fails on a query that
+forgets its owner; extend its `OWNED` list table by table.
+
+Done: `expenses`, `payment_accounts`, `budgets` (bot and Dashboard).
+
+Not yet: incomes, trips, bills, loans, interest, investments, car, tax, assets,
+health, and ownership checks on IDs that point at them. The mobile server is not
+scoped at all: rows it adds have no owner, so scoped apps do not show them. Update
+it before using it with this version. The daily jobs work on the owner's data only.
+
+Known issue for a new user: two first requests at the same moment can both try to
+create their `user_settings` row, and one fails once. Fix it with the health tables.
+
 ## Remaining before enabling other users
 
 1. Pass the immutable `users.id` through Dashboard requests, bot tools and jobs.
@@ -45,8 +64,7 @@ the original owner.
 2. Scope every read/update/delete and supply `user_id` on every insert, including
    finance caches, account balance queries, receipts, exports and background jobs.
    Check ownership of referenced IDs (trip, account, holding, claim, etc.).
-3. Replace global account-name and budget-category uniqueness with per-user
-   uniqueness; add composite foreign keys to prevent cross-user relationships.
+3. Add composite foreign keys to prevent cross-user relationships.
 4. Backfill under a write freeze, resolve unassigned rows, enforce NOT NULL, and
    test two users with identical account/category names and concurrent requests.
 5. Only then enable new users in Dashboard and the bot, with per-user finance

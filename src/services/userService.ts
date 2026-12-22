@@ -1,5 +1,6 @@
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { runAsUser } from '../db/owner';
 import { users } from '../db/schema';
 
 export type LinkResult =
@@ -35,4 +36,23 @@ export async function linkTelegramByCode(code: string, telegramUserId: number): 
         )
         .returning({ email: users.email });
     return linked ? { status: 'linked', email: linked.email } : { status: 'invalid' };
+}
+
+/** The account (users.id) this Telegram user is connected to, or null. */
+export async function findUserIdByTelegramId(telegramUserId: number): Promise<number | null> {
+    const [user] = await requireDb()
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.telegramUserId, telegramUserId))
+        .limit(1);
+    return user?.id ?? null;
+}
+
+/** For one-off scripts: runs `fn` as the account linked to MY_TELEGRAM_CHAT_ID. */
+export async function runAsOwner<T>(fn: () => Promise<T>): Promise<T> {
+    const ownerId = await findUserIdByTelegramId(Number(process.env.MY_TELEGRAM_CHAT_ID));
+    if (ownerId === null) {
+        throw new Error('No users row is linked to MY_TELEGRAM_CHAT_ID. Follow MULTI_USER.md first.');
+    }
+    return runAsUser(ownerId, fn);
 }

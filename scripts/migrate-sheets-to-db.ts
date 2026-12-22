@@ -9,6 +9,9 @@ import { google } from 'googleapis';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { expenses, fixedExpenses } from '../src/db/schema';
+import { closeDb } from '../src/db/client';
+import { currentUserId } from '../src/db/owner';
+import { runAsOwner } from '../src/services/userService';
 
 const SPREADSHEET_ID = process.env.SPREADSHEET_ID;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -58,6 +61,7 @@ async function migrateExpenses() {
     }
     await db.insert(expenses).values(
         rows.map((row) => ({
+            userId: currentUserId(),
             date: row[0]?.includes('/') ? parseSheetDate(row[0]) : row[0],
             amount: String(parseFloat(row[1]?.replace(/[^0-9.-]/g, '')) || 0), // strips $, commas, etc.
             currency: row[2] || 'MYR',
@@ -81,6 +85,7 @@ async function migrateFixedExpenses() {
     }
     await db.insert(fixedExpenses).values(
         activeRows.map((row) => ({
+            userId: currentUserId(),
             dayOfMonth: parseInt(row[0]),
             amount: String(parseFloat(row[1]) || 0),
             currency: row[2] || 'MYR',
@@ -102,7 +107,7 @@ async function main() {
     console.log('Migration complete.');
 }
 
-main().catch((e) => {
+runAsOwner(main).then(closeDb).catch((e) => {
     console.error(e);
     process.exit(1);
 });

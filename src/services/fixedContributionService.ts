@@ -1,5 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { ownedBy } from '../db/owner';
 import { expenses, investmentEvents, investmentInstruments } from '../db/schema';
 import { resolveCategory } from '../config/expenseCategories';
 import { resolvePaymentMethod, setPaymentAccountsCache } from '../config/paymentMethods';
@@ -63,6 +64,7 @@ async function findUnclaimedBillExpense(
         .leftJoin(investmentEvents, eq(investmentEvents.linkedExpenseId, expenses.id))
         .where(
             and(
+                ownedBy(expenses),
                 eq(expenses.date, date),
                 eq(expenses.category, category),
                 eq(expenses.description, description)
@@ -252,7 +254,7 @@ export async function attachHoldingContributionStatus<
                 expenseDescription: expenses.description,
             })
             .from(investmentEvents)
-            .leftJoin(expenses, eq(expenses.id, investmentEvents.linkedExpenseId))
+            .leftJoin(expenses, and(ownedBy(expenses), eq(expenses.id, investmentEvents.linkedExpenseId)))
             .where(
                 and(
                     inArray(investmentEvents.instrumentId, ids),

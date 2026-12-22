@@ -1,5 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import { currentReceiptId } from './receiptContext';
 import { expenses, fixedExpenses, investmentEvents } from '../db/schema';
 import { getExpenseCategories, resolveCategory } from '../config/expenseCategories';
@@ -10,7 +11,7 @@ import {
     resolvePaymentMethod,
     setPaymentAccountsCache,
 } from '../config/paymentMethods';
-import { getReimbursementsByExpenseIds, getUnlinkedIncomeTotal, deleteIncomesByExpenseId, getTransferFeesForSpendingSummary } from './incomeService';
+import { getReimbursementsByExpenseIds, getUnlinkedIncomeTotal, deleteIncomesByExpenseId, expenseExists, getTransferFeesForSpendingSummary } from './incomeService';
 import { isMonthlyExpenseDue, isIntervalDue, lastDayOfMonth } from './fixedSchedule';
 import type { PaymentAccount } from './paymentAccountService';
 import {
@@ -195,7 +196,7 @@ export async function getSpendingReimbursements(
     const tripRows = await requireDb()
         .select()
         .from(expenses)
-        .where(and(inArray(expenses.tripId, [...tripIds]), inArray(expenses.tripLeg, ['exchange', 'fund'])));
+        .where(and(ownedBy(expenses), inArray(expenses.tripId, [...tripIds]), inArray(expenses.tripLeg, ['exchange', 'fund'])));
     const tripReimbursed = await getReimbursementsByExpenseIds(tripRows.map((row) => row.id));
     return new Map([...reimbursed, ...addFundRepaymentsToExchanges(tripRows, tripReimbursed)]);
 }
@@ -228,6 +229,7 @@ export async function appendExpense(
     const [row] = await db
         .insert(expenses)
         .values({
+            userId: currentUserId(),
             receiptId: currentReceiptId(),
             date: formatDateForDb(date),
             amount: String(amount),
@@ -411,7 +413,7 @@ export async function getSpendingSummary(
     paymentMethod?: string
 ) {
     const db = requireDb();
-    const rows = await db.select().from(expenses);
+    const rows = await db.select().from(expenses).where(ownedBy(expenses));
     const budgetPeriod = resolveBudgetPeriod(startDate, endDate);
 
     const effectiveStart = startDate ?? budgetPeriod.periodStart;
@@ -640,7 +642,7 @@ export async function isFixedContributionRecorded(
             expenseDescription: expenses.description,
         })
         .from(investmentEvents)
-        .leftJoin(expenses, eq(expenses.id, investmentEvents.linkedExpenseId))
+        .leftJoin(expenses, and(ownedBy(expenses), eq(expenses.id, investmentEvents.linkedExpenseId)))
         .where(
             and(
                 eq(investmentEvents.instrumentId, exp.instrumentId),
@@ -824,7 +826,7 @@ export async function updateExpense(
         const [current] = await db
             .select({ paymentMethod: expenses.paymentMethod })
             .from(expenses)
-            .where(eq(expenses.id, id))
+            .where(and(ownedBy(expenses), eq(expenses.id, id)))
             .limit(1);
         if (!current) return false;
         // Throws "Unknown payment account: …" before anything is written.
@@ -842,13 +844,13 @@ export async function updateExpense(
 
     if (Object.keys(set).length === 0) return false;
 
-    const result = await db.update(expenses).set(set).where(eq(expenses.id, id));
+    const result = await db.update(expenses).set(set).where(and(ownedBy(expenses), eq(expenses.id, id)));
     return (result.count ?? 0) > 0;
 }
 
 export async function getExpenseById(id: number) {
     const db = requireDb();
-    const rows = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
+    const rows = await db.select().from(expenses).where(and(ownedBy(expenses), eq(expenses.id, id))).limit(1);
     const row = rows[0];
     if (!row) return null;
     return {
@@ -869,6 +871,8 @@ export async function getExpenseById(id: number) {
 
 export async function deleteExpense(id: number): Promise<boolean> {
     const db = requireDb();
+    // Before touching anything linked to it: the id may be another user's expense.
+    if (!(await expenseExists(id))) return false;
     await reverseLoanPayment(id);
     // Portfolio buy cash-sync FKs block expense delete unless unlinked first.
     await db
@@ -876,7 +880,7 @@ export async function deleteExpense(id: number): Promise<boolean> {
         .set({ linkedExpenseId: null })
         .where(eq(investmentEvents.linkedExpenseId, id));
     await deleteIncomesByExpenseId(id);
-    const result = await db.delete(expenses).where(eq(expenses.id, id));
+    const result = await db.delete(expenses).where(and(ownedBy(expenses), eq(expenses.id, id)));
     return (result.count ?? 0) > 0;
 }
 

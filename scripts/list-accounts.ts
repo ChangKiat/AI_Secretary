@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { runAsOwner } from '../src/services/userService';
 import { listActivePaymentAccounts } from '../src/services/paymentAccountService';
 
 async function main() {
@@ -7,4 +8,4 @@ async function main() {
     process.exit(0);
 }
 
-main();
+runAsOwner(main);

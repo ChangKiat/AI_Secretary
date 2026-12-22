@@ -1,5 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import { paymentAccounts } from '../db/schema';
 
 export type PaymentAccountType = 'account' | 'credit' | 'investment';
@@ -79,7 +80,7 @@ export interface PaymentAccount {
     active: boolean;
 }
 
-/** Default seed — keep in sync with scripts/init-db.sql */
+/** Added for each user on first use. */
 export const DEFAULT_PAYMENT_ACCOUNTS: { name: string; accountType: PaymentAccountType }[] = [
     { name: 'TnG', accountType: 'account' },
     { name: 'CIMB', accountType: 'account' },
@@ -322,11 +323,12 @@ export function isDebitBalanceType(accountType: PaymentAccountType): boolean {
 
 async function ensureDefaultPaymentAccounts(): Promise<void> {
     const db = requireDb();
-    const rows = await db.select().from(paymentAccounts).limit(1);
+    const rows = await db.select().from(paymentAccounts).where(ownedBy(paymentAccounts)).limit(1);
     if (rows.length > 0) return;
     
     await db.insert(paymentAccounts).values(
         DEFAULT_PAYMENT_ACCOUNTS.map((account) => ({
+            userId: currentUserId(),
             name: account.name,
             accountType: account.accountType,
             active: true,
@@ -334,7 +336,7 @@ async function ensureDefaultPaymentAccounts(): Promise<void> {
             balanceBaselineDate: todayDateString(),
             creditLimit: account.accountType === 'credit' ? '0' : null,
         }))
-    );
+    ).onConflictDoNothing();
 }
 
 export async function listActivePaymentAccounts(): Promise<PaymentAccount[]> {
@@ -343,7 +345,7 @@ export async function listActivePaymentAccounts(): Promise<PaymentAccount[]> {
     const rows = await db
         .select()
         .from(paymentAccounts)
-        .where(eq(paymentAccounts.active, true))
+        .where(and(ownedBy(paymentAccounts), eq(paymentAccounts.active, true)))
         .orderBy(asc(paymentAccounts.name));
 
     return rows.map(mapRow);
@@ -353,14 +355,14 @@ export async function listActivePaymentAccounts(): Promise<PaymentAccount[]> {
 export async function listAllPaymentAccounts(): Promise<PaymentAccount[]> {
     const db = requireDb();
     await ensureDefaultPaymentAccounts();
-    const rows = await db.select().from(paymentAccounts).orderBy(asc(paymentAccounts.name));
+    const rows = await db.select().from(paymentAccounts).where(ownedBy(paymentAccounts)).orderBy(asc(paymentAccounts.name));
 
     return rows.map(mapRow);
 }
 
 export async function getPaymentAccountById(id: number): Promise<PaymentAccount | null> {
     const db = requireDb();
-    const rows = await db.select().from(paymentAccounts).where(eq(paymentAccounts.id, id)).limit(1);
+    const rows = await db.select().from(paymentAccounts).where(and(ownedBy(paymentAccounts), eq(paymentAccounts.id, id))).limit(1);
     return rows.length > 0 ? mapRow(rows[0]) : null;
 }
 
@@ -402,6 +404,7 @@ export async function createPaymentAccount(
     const [row] = await db
         .insert(paymentAccounts)
         .values({
+            userId: currentUserId(),
             name: normalized,
             accountType,
             initialBalance,
@@ -409,7 +412,7 @@ export async function createPaymentAccount(
             ...settings,
         })
         .onConflictDoUpdate({
-            target: paymentAccounts.name,
+            target: [paymentAccounts.userId, paymentAccounts.name],
             set: {
                 ...settings,
                 ...(fields?.initialBalance != null ? { initialBalance, balanceBaselineDate } : {}),
@@ -486,7 +489,7 @@ export async function updatePaymentAccount(
     const result = await db
         .update(paymentAccounts)
         .set(set)
-        .where(eq(paymentAccounts.id, id));
+        .where(and(ownedBy(paymentAccounts), eq(paymentAccounts.id, id)));
 
     return (result.count ?? 0) > 0;
 }
@@ -496,7 +499,7 @@ export async function deactivatePaymentAccount(id: number): Promise<boolean> {
     const result = await db
         .update(paymentAccounts)
         .set({ active: false })
-        .where(and(eq(paymentAccounts.id, id), eq(paymentAccounts.active, true)));
+        .where(and(ownedBy(paymentAccounts), eq(paymentAccounts.id, id), eq(paymentAccounts.active, true)));
 
     return (result.count ?? 0) > 0;
 }

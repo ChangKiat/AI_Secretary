@@ -81,10 +81,10 @@ export const incomes = pgTable('incomes', {
 export const budgets = pgTable('budgets', {
     id: serial('id').primaryKey(),
     userId: integer('user_id').references(() => users.id),
-    category: text('category').notNull().unique(),
+    category: text('category').notNull(),
     monthlyBudget: numeric('monthly_budget', { precision: 12, scale: 2 }).notNull(),
     currency: text('currency').default('MYR').notNull(),
-});
+}, (t) => [unique('budgets_user_category').on(t.userId, t.category)]);
 
 export const fixedExpenses = pgTable('fixed_expenses', {
     id: serial('id').primaryKey(),
@@ -148,7 +148,7 @@ export const interestSchedules = pgTable('interest_schedules', {
 export const paymentAccounts = pgTable('payment_accounts', {
     id: serial('id').primaryKey(),
     userId: integer('user_id').references(() => users.id),
-    name: text('name').notNull().unique(),
+    name: text('name').notNull(),
     accountType: text('account_type').default('account').notNull(),
     initialBalance: numeric('initial_balance', { precision: 12, scale: 2 }).default('0').notNull(),
     balanceBaselineDate: text('balance_baseline_date').notNull(),
@@ -157,7 +157,7 @@ export const paymentAccounts = pgTable('payment_accounts', {
     rebateConfig: jsonb('rebate_config'),
     active: boolean('active').default(true).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (t) => [unique('payment_accounts_user_name').on(t.userId, t.name)]);
 
 export const workouts = pgTable('workouts', {
     id: serial('id').primaryKey(),

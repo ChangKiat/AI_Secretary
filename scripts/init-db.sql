@@ -25,28 +25,14 @@ CREATE TABLE IF NOT EXISTS expenses (
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
--- Per-category monthly budgets (keep seed in sync with DEFAULT_EXPENSE_CATEGORIES in src/config/expenseCategories.ts)
+-- Per-category monthly budgets. No rows here: the apps add each user's default categories and
+-- accounts on first use, and rows without an owner would block migrate-data-ownership.sql.
 CREATE TABLE IF NOT EXISTS budgets (
     id SERIAL PRIMARY KEY,
     category TEXT NOT NULL UNIQUE,
     monthly_budget NUMERIC(12, 2) NOT NULL,
     currency TEXT NOT NULL DEFAULT 'MYR'
 );
-
-INSERT INTO budgets (category, monthly_budget) VALUES
-    ('Drink', 200),
-    ('Entertainment', 300),
-    ('Food', 800),
-    ('Shopping', 500),
-    ('Transport', 370),
-    ('Loan', 1000),
-    ('Investment', 1000),
-    ('Insurance', 1000),
-    ('Utility', 1000),
-    ('Travel', 1000),
-    ('Bank charges', 50),
-    ('Other', 1000)
-ON CONFLICT (category) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS incomes (
     id SERIAL PRIMARY KEY,
@@ -128,18 +114,6 @@ CREATE TABLE IF NOT EXISTS payment_accounts (
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
-
-INSERT INTO payment_accounts (name, account_type) VALUES
-    ('TnG', 'account'),
-    ('CIMB', 'account'),
-    ('GrabPay', 'account'),
-    ('ShopeePay', 'account'),
-    ('Cash', 'account'),
-    ('Maybank', 'account'),
-    ('Public Bank', 'account'),
-    ('UOB', 'account'),
-    ('Credit Card', 'credit')
-ON CONFLICT (name) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS workouts (
     id SERIAL PRIMARY KEY,
@@ -373,5 +347,34 @@ BEGIN
     ] LOOP
         EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)', t);
         EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (user_id)', t || '_user_id_idx', t);
+    END LOOP;
+END $$;
+
+-- Names are unique per user (migrate-per-user-names.sql).
+DO $$
+DECLARE
+    target record;
+    old_constraint text;
+BEGIN
+    FOR target IN SELECT * FROM (VALUES
+        ('payment_accounts', 'name', 'payment_accounts_user_name'),
+        ('budgets', 'category', 'budgets_user_category')
+    ) AS v(tbl, col, new_name) LOOP
+        -- Whatever it is called, drop the unique constraint on exactly that one column.
+        FOR old_constraint IN
+            SELECT c.conname FROM pg_constraint c
+            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attname = target.col
+            WHERE c.conrelid = to_regclass(target.tbl) AND c.contype = 'u' AND c.conkey = ARRAY[a.attnum]
+        LOOP
+            EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', target.tbl, old_constraint);
+        END LOOP;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass(target.tbl) AND conname = target.new_name
+        ) THEN
+            EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I UNIQUE (user_id, %I)', target.tbl, target.new_name, target.col);
+        END IF;
+        -- Rows without an owner yet count as one group (NULLs never clash in the constraint above).
+        EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS %I ON %I (%I) WHERE user_id IS NULL',
+            target.new_name || '_unowned', target.tbl, target.col);
     END LOOP;
 END $$;

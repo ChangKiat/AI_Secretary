@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { runAsOwner } from '../src/services/userService';
 import { appendExpense, updateExpense } from '../src/services/expenseService';
 import { appendIncome, updateIncome } from '../src/services/incomeService';
 import { loadExpenseCategories } from '../src/config/expenseCategories';
@@ -210,7 +211,7 @@ async function main() {
     process.exit(0);
 }
 
-main().catch(async (err) => {
+runAsOwner(main).catch(async (err) => {
     console.error('Manual entry failed:', err);
     await closeDb();
     process.exit(1);

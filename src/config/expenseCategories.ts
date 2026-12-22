@@ -1,5 +1,6 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy, perUser } from '../db/owner';
 import { budgets } from '../db/schema';
 
 export interface ExpenseCategory {
@@ -7,7 +8,7 @@ export interface ExpenseCategory {
     monthlyBudget: number;
 }
 
-/** Default seed — keep in sync with AI Agent/scripts/init-db.sql and migrate-transfer-fee.sql */
+/** Added for each user on first use. */
 export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategory[] = [
     { category: 'Drink', monthlyBudget: 200 },
     { category: 'Entertainment', monthlyBudget: 300 },
@@ -34,32 +35,34 @@ const ALIAS_MAP: Record<string, string> = {
     subscriptions: 'Entertainment',
 };
 
-let cachedCategories: ExpenseCategory[] = [];
-let categoryByLower = new Map<string, string>();
-let categoryDescription = '';
+const cache = perUser(() => ({
+    categories: [] as ExpenseCategory[],
+    byLower: new Map<string, string>(),
+    description: '',
+}));
 
 function applyCache(categories: ExpenseCategory[]): ExpenseCategory[] {
-    cachedCategories = categories;
-    categoryByLower = new Map(
-        cachedCategories.map((c) => [c.category.toLowerCase(), c.category])
-    );
-    categoryDescription = `Must be one of: ${cachedCategories.map((c) => c.category).join(', ')}. Default to Other if unclear.`;
-    return cachedCategories;
+    const state = cache();
+    state.categories = categories;
+    state.byLower = new Map(categories.map((c) => [c.category.toLowerCase(), c.category]));
+    state.description = `Must be one of: ${categories.map((c) => c.category).join(', ')}. Default to Other if unclear.`;
+    return categories;
 }
 
 export async function loadExpenseCategories(): Promise<ExpenseCategory[]> {
     const db = requireDb();
-    let rows = await db.select().from(budgets).orderBy(asc(budgets.category));
+    let rows = await db.select().from(budgets).where(ownedBy(budgets)).orderBy(asc(budgets.category));
 
     if (rows.length === 0) {
         await db.insert(budgets).values(
             DEFAULT_EXPENSE_CATEGORIES.map((c) => ({
+                userId: currentUserId(),
                 category: c.category,
                 monthlyBudget: String(c.monthlyBudget),
                 currency: 'MYR',
             }))
-        );
-        rows = await db.select().from(budgets).orderBy(asc(budgets.category));
+        ).onConflictDoNothing();
+        rows = await db.select().from(budgets).where(ownedBy(budgets)).orderBy(asc(budgets.category));
     }
 
     return applyCache(
@@ -71,27 +74,28 @@ export async function loadExpenseCategories(): Promise<ExpenseCategory[]> {
 }
 
 export function getExpenseCategories(): ExpenseCategory[] {
-    return cachedCategories;
+    return cache().categories;
 }
 
 export function getExpenseCategoryNames(): string[] {
-    return cachedCategories.map((c) => c.category);
+    return cache().categories.map((c) => c.category);
 }
 
 export function getExpenseCategoryDescription(): string {
-    return categoryDescription || 'Use a valid expense category.';
+    return cache().description || 'Use a valid expense category.';
 }
 
 export function resolveCategory(input?: string): string {
-    const fallback = categoryByLower.get('other') ?? 'Other';
+    const { byLower } = cache();
+    const fallback = byLower.get('other') ?? 'Other';
     const trimmed = input?.trim();
     if (!trimmed) return fallback;
 
     const lower = trimmed.toLowerCase();
     const alias = ALIAS_MAP[lower];
-    if (alias) return categoryByLower.get(alias.toLowerCase()) ?? alias;
+    if (alias) return byLower.get(alias.toLowerCase()) ?? alias;
 
-    return categoryByLower.get(lower) ?? fallback;
+    return byLower.get(lower) ?? fallback;
 }
 
 function titleCaseCategory(name: string): string {
@@ -114,13 +118,14 @@ export async function upsertBudget(
     const trimmed = category.trim();
     if (!trimmed) throw new Error('category is required');
 
-    const existingCanonical = categoryByLower.get(trimmed.toLowerCase());
+    const existingCanonical = cache().byLower.get(trimmed.toLowerCase());
     const canonical = existingCanonical ?? titleCaseCategory(trimmed);
     const created = !existingCanonical;
 
     const db = requireDb();
     if (created) {
         await db.insert(budgets).values({
+            userId: currentUserId(),
             category: canonical,
             monthlyBudget: String(monthlyBudget),
             currency: 'MYR',
@@ -129,7 +134,7 @@ export async function upsertBudget(
         await db
             .update(budgets)
             .set({ monthlyBudget: String(monthlyBudget) })
-            .where(eq(budgets.category, canonical));
+            .where(and(ownedBy(budgets), eq(budgets.category, canonical)));
     }
 
     await loadExpenseCategories();

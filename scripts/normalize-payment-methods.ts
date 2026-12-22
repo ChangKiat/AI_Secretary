@@ -17,6 +17,7 @@
  *   (interest_schedules.payment_method is NOT NULL). The other audits are report-only.
  */
 import 'dotenv/config';
+import { runAsOwner } from '../src/services/userService';
 import { sql } from 'drizzle-orm';
 import {
     loadPaymentAccounts,
@@ -24,6 +25,7 @@ import {
     type PaymentMethodResolution,
 } from '../src/config/paymentMethods';
 import { closeDb, requireDb } from '../src/db/client';
+import { currentUserId } from '../src/db/owner';
 
 type Db = ReturnType<typeof requireDb>;
 
@@ -38,6 +40,11 @@ const COLUMNS = [
 ] as const;
 
 type ColumnRef = (typeof COLUMNS)[number];
+
+/** Only the owner's rows, for the tables that are scoped per user so far. */
+function ownRows(table: string) {
+    return table === 'expenses' ? sql`user_id = ${currentUserId()}` : sql`true`;
+}
 
 interface StoredValue {
     col: ColumnRef;
@@ -103,6 +110,7 @@ async function readStoredValues(db: Db): Promise<StoredValue[]> {
         const rows = await db.execute<{ value: string | null; n: number }>(
             sql`SELECT ${sql.identifier(col.column)} AS value, count(*)::int AS n
                 FROM ${sql.identifier(col.table)}
+                WHERE ${ownRows(col.table)}
                 GROUP BY 1
                 ORDER BY 2 DESC, 1`
         );
@@ -267,7 +275,7 @@ async function printOtherAudits(db: Db): Promise<void> {
     if (fixed.length === 0) console.log('  Fixed expenses: none with day_of_month > 28');
     for (const f of fixed) {
         const logged = await db.execute<{ ym: string }>(
-            sql`SELECT DISTINCT substr(date, 1, 7) AS ym FROM expenses WHERE description = ${f.description}`
+            sql`SELECT DISTINCT substr(date, 1, 7) AS ym FROM expenses WHERE user_id = ${currentUserId()} AND description = ${f.description}`
         );
         const loggedMonths = new Set(logged.map((r) => r.ym));
         const due = shortMonthsSince(f.created, today, f.day_of_month).filter((m) =>
@@ -324,7 +332,7 @@ async function applyRewrites(db: Db, rewrites: Rewrite[]): Promise<void> {
             for (const r of forTable) {
                 const column = sql.identifier(r.col.column);
                 const result = await tx.execute(
-                    sql`UPDATE ${sql.identifier(table)} SET ${column} = ${r.to} WHERE ${column} = ${r.from}`
+                    sql`UPDATE ${sql.identifier(table)} SET ${column} = ${r.to} WHERE ${column} = ${r.from} AND ${ownRows(table)}`
                 );
                 console.log(`  ${label(r.col)}: ${q(r.from)} -> ${q(r.to)} (${r.reason}) updated ${result.count} row(s)`);
             }
@@ -353,7 +361,7 @@ async function main(): Promise<void> {
 
     // loadPaymentAccounts() seeds default accounts into an empty table; this audit never writes.
     const [{ n: accountCount }] = await db.execute<{ n: number }>(
-        sql`SELECT count(*)::int AS n FROM payment_accounts`
+        sql`SELECT count(*)::int AS n FROM payment_accounts WHERE user_id = ${currentUserId()}`
     );
     if (Number(accountCount) === 0) {
         console.error('payment_accounts is empty; nothing to compare against. Aborting without loading defaults.');
@@ -363,10 +371,10 @@ async function main(): Promise<void> {
 
     const active = await loadPaymentAccounts();
     const inactive = await db.execute<{ name: string }>(
-        sql`SELECT name FROM payment_accounts WHERE NOT active ORDER BY name`
+        sql`SELECT name FROM payment_accounts WHERE user_id = ${currentUserId()} AND NOT active ORDER BY name`
     );
     const cash = await db.execute<{ name: string }>(
-        sql`SELECT name FROM payment_accounts WHERE active AND lower(name) = 'cash'`
+        sql`SELECT name FROM payment_accounts WHERE user_id = ${currentUserId()} AND active AND lower(name) = 'cash'`
     );
     console.log(`Mode: ${apply ? 'APPLY' : 'dry run (read-only)'}`);
     console.log(`Active payment accounts (${active.length}): ${active.map((a) => a.name).join(', ')}`);
@@ -405,7 +413,7 @@ async function main(): Promise<void> {
     await applyRewrites(db, rewrites);
 }
 
-main()
+runAsOwner(main)
     .catch((error) => {
         console.error(error);
         process.exitCode = 1;

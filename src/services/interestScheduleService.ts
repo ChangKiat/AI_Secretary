@@ -1,6 +1,7 @@
 import { and, desc, eq, lte } from 'drizzle-orm';
 import { resolvePaymentMethod } from '../config/paymentMethods';
 import { requireDb } from '../db/client';
+import { ownedBy } from '../db/owner';
 import { expenses, incomes, interestSchedules, investmentInstruments } from '../db/schema';
 import { lastDayOfMonth } from './fixedSchedule';
 import { appendIncome, parseStoredTransferFee } from './incomeService';
@@ -174,7 +175,7 @@ async function getInterestBearingBalanceAsOf(accountName: string, asOfDate: stri
 
     const db = requireDb();
     const [expenseRows, incomeRows, fdLocked] = await Promise.all([
-        db.select().from(expenses).where(lte(expenses.date, asOfDate)),
+        db.select().from(expenses).where(and(ownedBy(expenses), lte(expenses.date, asOfDate))),
         db.select().from(incomes).where(lte(incomes.date, asOfDate)),
         getFdLockedForAccount(account.id),
     ]);

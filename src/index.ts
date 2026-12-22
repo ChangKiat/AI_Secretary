@@ -31,8 +31,8 @@ import {
     Part,
 } from './config/ai';
 import { documentExpensePrompt } from './config/prompts';
-import { loadExpenseCategories } from './config/expenseCategories';
-import { loadPaymentAccounts } from './config/paymentMethods';
+import { getExpenseCategoryNames, loadExpenseCategories } from './config/expenseCategories';
+import { getPaymentSignalTerms, loadPaymentAccounts } from './config/paymentMethods';
 import { onFinanceNamesChanged, refreshFinanceCaches } from './config/cacheRefresh';
 import {
     getMealById,
@@ -72,7 +72,8 @@ import { runMessageOnce, runToolWithoutReplay, hasAttemptedTool, INTERRUPTED_MES
 import { createReceiptStore, checkReceiptSchema } from './services/receiptStore';
 import { receiptContext, receiptPromptHint, isReceiptFoodSelection } from './services/receiptContext';
 import { withReceiptTracking } from './receiptTracking';
-import { linkTelegramByCode } from './services/userService';
+import { findUserIdByTelegramId, linkTelegramByCode } from './services/userService';
+import { perUser, runAsUser } from './db/owner';
 
 const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN!);
 const MY_CHAT_ID = process.env.MY_TELEGRAM_CHAT_ID!;
@@ -85,28 +86,27 @@ const SESSION_TTL_MS = 10 * 60 * 1000;
 
 const userSessions = new Map<number, UserChatState>();
 
-let plannerModel: ChatModel;
-let defaultModel: ChatModel;
-let heavyModel: ChatModel;
-
-const routeOptionsBase = () => ({
-    plannerModel,
-    defaultModel,
-    heavyModel,
-});
-
-/** Tool descriptions and domain prompts embed the account/category names current at build time. */
-function buildModels() {
-    plannerModel = createPlannerModel();
-    defaultModel = createDomainModel('expense');
-    heavyModel = createDomainModel('expense', { heavy: true });
+interface Models {
+    plannerModel: ChatModel;
+    defaultModel: ChatModel;
+    heavyModel: ChatModel;
 }
+
+/** Tool descriptions and domain prompts embed the user's own account/category names, as of build time. */
+const userModels = perUser<{ current?: Models }>(() => ({}));
+
+const routeOptionsBase = (): Models =>
+    (userModels().current ??= {
+        plannerModel: createPlannerModel(),
+        defaultModel: createDomainModel('expense'),
+        heavyModel: createDomainModel('expense', { heavy: true }),
+    });
 
 // A Dashboard edit renamed/added/removed an account or category: rebuild the models and let every
 // session rebuild its domain chats, so the model sees the new names on the next turn.
 onFinanceNamesChanged(() => {
     console.log('🔄 Payment accounts or expense categories changed — rebuilding AI models');
-    buildModels();
+    userModels().current = undefined;
     invalidateDomainChats();
 });
 
@@ -159,8 +159,23 @@ bot.use(async (ctx, next) => {
         );
         return;
     }
+    const userId = await findUserIdByTelegramId(ctx.from.id);
+    if (userId === null) {
+        await ctx.reply('This Telegram account is not connected. Open your Dashboard profile and press Connect Telegram.');
+        return;
+    }
+    await runAsUser(userId, () => handleUpdateAsUser(ctx, next));
+});
+
+/** The rest of the update, with the sender's account as the current user. */
+async function handleUpdateAsUser(ctx: import('telegraf').Context, next: () => Promise<void>): Promise<void> {
     // Pick up accounts/categories edited on the Dashboard (reloads at most once a minute; never throws).
     await refreshFinanceCaches();
+    if (getExpenseCategoryNames().length === 0 || getPaymentSignalTerms().accountNames.length === 0) {
+        // Never loaded for this user: every category would be saved as "Other" and every account dropped.
+        await ctx.reply('Could not load your accounts and categories. Try again in a minute.');
+        return;
+    }
     if (!ctx.message || !ctx.chat) return next();
     const outcome = await runMessageOnce(createMessageClaimStore(requireDb()), {
         botId: ctx.botInfo.id,
@@ -170,7 +185,7 @@ bot.use(async (ctx, next) => {
     if (outcome === 'duplicate') {
         console.log(`Skipped repeated Telegram message ${ctx.chat.id}/${ctx.message.message_id}`);
     }
-});
+}
 
 bot.start(async (ctx) => {
     await ctx.reply(
@@ -221,9 +236,17 @@ bot.command('settargets', async (ctx) => {
 async function main() {
     await checkMessageClaimSchema(requireDb());
     await checkReceiptSchema(requireDb());
-    await loadExpenseCategories();
-    await loadPaymentAccounts();
-    buildModels();
+    const ownerId = await findUserIdByTelegramId(AUTHORIZED_USER_ID);
+    if (ownerId === null) {
+        // Start anyway: /link is how the account gets connected.
+        console.warn('⚠️ No account is linked to MY_TELEGRAM_CHAT_ID yet: only /link works until it is (MULTI_USER.md).');
+    } else {
+        await runAsUser(ownerId, async () => {
+            await loadExpenseCategories();
+            await loadPaymentAccounts();
+            routeOptionsBase();
+        });
+    }
     if (AI_PROVIDER === 'claude' && !process.env.ANTHROPIC_API_KEY) {
         console.warn('⚠️ AI_PROVIDER=claude but ANTHROPIC_API_KEY is not set: every Claude call will fail.');
     }
@@ -550,7 +573,7 @@ async function handleChatOnly(
 ): Promise<SpecialistDomain[]> {
     let result;
     try {
-        const chat = plannerModel.startChat();
+        const chat = routeOptionsBase().plannerModel.startChat();
         result = await chat.sendMessage(prompt as MessageRequest);
     } catch (error) {
         if (!isRetryableAiError(error)) throw error;

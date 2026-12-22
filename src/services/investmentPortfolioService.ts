@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import {
     expenses,
     fixedExpenses,
@@ -326,7 +327,10 @@ export async function listActiveFundHoldings(): Promise<FundHolding[]> {
             accountName: paymentAccounts.name,
         })
         .from(investmentInstruments)
-        .innerJoin(paymentAccounts, eq(paymentAccounts.id, investmentInstruments.paymentAccountId))
+        .innerJoin(
+            paymentAccounts,
+            and(ownedBy(paymentAccounts), eq(paymentAccounts.id, investmentInstruments.paymentAccountId))
+        )
         .where(
             and(
                 eq(investmentInstruments.active, true),
@@ -1012,6 +1016,7 @@ async function insertInvestExpense(
     const [row] = await executor
         .insert(expenses)
         .values({
+            userId: currentUserId(),
             date: fields.date,
             amount: String(fields.amount),
             currency: fields.currency || 'MYR',

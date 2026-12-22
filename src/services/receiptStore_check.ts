@@ -6,6 +6,7 @@ import type { Context } from 'telegraf';
 import { createReceiptStore, checkReceiptSchema } from './receiptStore';
 import { currentReceiptId, receiptContext, receiptPromptHint, isReceiptFoodSelection } from './receiptContext';
 import { withReceiptTracking } from '../receiptTracking';
+import { runAsUser } from '../db/owner';
 
 async function main() {
     const url = 'postgresql://postgres:devpassword@localhost:5433/tracking_dev';
@@ -15,7 +16,7 @@ async function main() {
     let client = connect();
     try {
         await admin.unsafe(`CREATE SCHEMA ${schema}`);
-        await client`CREATE TABLE expenses (id SERIAL PRIMARY KEY, date TEXT, amount NUMERIC, currency TEXT, description TEXT, payment_method TEXT)`;
+        await client`CREATE TABLE expenses (id SERIAL PRIMARY KEY, user_id INTEGER DEFAULT 7, date TEXT, amount NUMERIC, currency TEXT, description TEXT, payment_method TEXT)`;
         await client`CREATE TABLE meals (id SERIAL PRIMARY KEY, telegram_user_id BIGINT, date TEXT, description TEXT, meal_type TEXT, protein_g NUMERIC, carbs_g NUMERIC, fat_g NUMERIC, calories NUMERIC)`;
         await assert.rejects(checkReceiptSchema(drizzle(client)));
         const migration = await readFile('scripts/migrate-telegram-receipts.sql', 'utf8');
@@ -114,4 +115,4 @@ async function main() {
     }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+runAsUser(7, main).catch(error => { console.error(error); process.exitCode = 1; });

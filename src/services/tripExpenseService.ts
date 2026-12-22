@@ -1,5 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { ownedBy } from '../db/owner';
 import { expenses } from '../db/schema';
 import {
     appendExpense,
@@ -288,7 +289,7 @@ export class TripLookup {
         if (!rows) {
             // execute() runs once; a bare Drizzle builder re-queries on every await and
             // would see rows logged earlier in this same list.
-            rows = requireDb().select().from(expenses).where(eq(expenses.date, date)).execute();
+            rows = requireDb().select().from(expenses).where(and(ownedBy(expenses), eq(expenses.date, date))).execute();
             this.rowsByDate.set(date, rows);
         }
         return rows;

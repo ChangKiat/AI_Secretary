@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { ReceiptSnapshot } from './receiptContext';
+import { currentUserId } from '../db/owner';
 
 type Database = Pick<PostgresJsDatabase, 'execute'>;
 export interface ReceiptIdentity { botId: number; chatId: number; userId: number }
@@ -34,7 +35,7 @@ export function createReceiptStore(db: Database) {
                     COALESCE((SELECT jsonb_agg(jsonb_build_object('id', e.id, 'date', e.date,
                         'amount', e.amount, 'currency', e.currency, 'description', e.description,
                         'paymentMethod', e.payment_method) ORDER BY e.id)
-                        FROM expenses e WHERE e.receipt_id = r.id), '[]'::jsonb) AS expenses,
+                        FROM expenses e WHERE e.receipt_id = r.id AND e.user_id = ${currentUserId()}), '[]'::jsonb) AS expenses,
                     COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'date', m.date,
                         'description', m.description, 'mealType', m.meal_type, 'proteinG', m.protein_g,
                         'carbsG', m.carbs_g, 'fatG', m.fat_g, 'calories', m.calories) ORDER BY m.id)
@@ -52,7 +53,7 @@ export function createReceiptStore(db: Database) {
 }
 
 export async function checkReceiptSchema(db: Database): Promise<void> {
-    await db.execute(sql`SELECT r.file_id, r.mime_type, r.sent_at, m.receipt_id, e.receipt_id, l.receipt_id
+    await db.execute(sql`SELECT r.file_id, r.mime_type, r.sent_at, m.receipt_id, e.receipt_id, e.user_id, l.receipt_id
         FROM telegram_receipts r LEFT JOIN telegram_receipt_messages l ON l.receipt_id = r.id
         LEFT JOIN meals m ON m.receipt_id = r.id LEFT JOIN expenses e ON e.receipt_id = r.id LIMIT 0`);
 }

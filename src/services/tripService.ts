@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { ownedBy } from '../db/owner';
 import { expenses, trips } from '../db/schema';
 import { resolveCategory } from '../config/expenseCategories';
 import { displayPaymentMethod } from '../config/paymentMethods';
@@ -121,7 +122,7 @@ export async function listTrips(): Promise<TripWithTotals[]> {
         db
             .select({ id: expenses.id, tripId: expenses.tripId, tripLeg: expenses.tripLeg, amount: expenses.amount })
             .from(expenses)
-            .where(isNotNull(expenses.tripId)),
+            .where(and(ownedBy(expenses), isNotNull(expenses.tripId))),
     ]);
     const reimbursedByExpenseId = await getReimbursementsByExpenseIds(tripRows.map((row) => row.id));
 
@@ -209,7 +210,7 @@ export async function deleteTrip(id: number): Promise<boolean> {
             const legEntries = await tx
                 .select({ id: expenses.id })
                 .from(expenses)
-                .where(and(eq(expenses.tripId, id), isNotNull(expenses.tripLeg)))
+                .where(and(ownedBy(expenses), eq(expenses.tripId, id), isNotNull(expenses.tripLeg)))
                 .limit(1);
             if (legEntries.length > 0) {
                 throw new Error(TRIP_HAS_LEG_ENTRIES);
@@ -218,7 +219,7 @@ export async function deleteTrip(id: number): Promise<boolean> {
             await tx
                 .update(expenses)
                 .set({ tripId: null })
-                .where(and(eq(expenses.tripId, id), isNull(expenses.tripLeg)));
+                .where(and(ownedBy(expenses), eq(expenses.tripId, id), isNull(expenses.tripLeg)));
             const result = await tx.delete(trips).where(eq(trips.id, id));
             return (result.count ?? 0) > 0;
         });
@@ -235,7 +236,7 @@ export async function listTripExpenses(tripId: number): Promise<TripExpense[]> {
     const rows = await db
         .select()
         .from(expenses)
-        .where(eq(expenses.tripId, tripId))
+        .where(and(ownedBy(expenses), eq(expenses.tripId, tripId)))
         .orderBy(desc(expenses.date), desc(expenses.id));
     const reimbursedByExpenseId = await getReimbursementsByExpenseIds(rows.map((row) => row.id));
     return rows.map((row) => mapTripExpense(row, reimbursedByExpenseId));
@@ -273,6 +274,7 @@ export async function listLinkCandidates(start: string, end: string): Promise<Tr
         .from(expenses)
         .where(
             and(
+                ownedBy(expenses),
                 isNull(expenses.tripId),
                 isNull(expenses.tripLeg),
                 gte(expenses.date, start),
@@ -299,6 +301,7 @@ export async function linkExpensesToTrip(tripId: number, expenseIds: number[]): 
         .set({ tripId })
         .where(
             and(
+                ownedBy(expenses),
                 inArray(expenses.id, expenseIds),
                 isNull(expenses.tripId),
                 isNull(expenses.tripLeg)
@@ -316,6 +319,7 @@ export async function unlinkExpenseFromTrip(tripId: number, expenseId: number): 
         .set({ tripId: null })
         .where(
             and(
+                ownedBy(expenses),
                 eq(expenses.id, expenseId),
                 eq(expenses.tripId, tripId),
                 isNull(expenses.tripLeg)

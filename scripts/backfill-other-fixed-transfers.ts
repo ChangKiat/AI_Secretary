@@ -19,9 +19,11 @@
  * to = the bill's to_investment_account. Both must resolve to active accounts and differ.
  */
 import 'dotenv/config';
+import { runAsOwner } from '../src/services/userService';
 import { sql } from 'drizzle-orm';
 import { loadPaymentAccounts, resolvePaymentMethod } from '../src/config/paymentMethods';
 import { closeDb, requireDb } from '../src/db/client';
+import { currentUserId } from '../src/db/owner';
 import { upsertInvestmentFundingTransfer } from '../src/services/incomeService';
 
 type CandidateRow = {
@@ -85,7 +87,7 @@ async function readCandidateRows(): Promise<CandidateRow[]> {
                    f.payment_method, f.to_investment_account
             FROM fixed_expenses f
             JOIN expenses e ON e.description=f.description AND e.category=f.category AND e.amount=f.amount
-            WHERE lower(f.category)='other' AND f.payment_method IS NOT NULL AND f.to_investment_account IS NOT NULL
+            WHERE e.user_id = ${currentUserId()} AND lower(f.category)='other' AND f.payment_method IS NOT NULL AND f.to_investment_account IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM incomes i WHERE i.expense_id=e.id AND i.category='Account transfer')
             ORDER BY e.date, e.id, f.id`
     );
@@ -167,7 +169,7 @@ async function main(): Promise<void> {
     const db = requireDb();
     // loadPaymentAccounts() seeds default accounts into an empty table; never let a dry run write.
     const [{ n: accountCount }] = await db.execute<{ n: number }>(
-        sql`SELECT count(*)::int AS n FROM payment_accounts`
+        sql`SELECT count(*)::int AS n FROM payment_accounts WHERE user_id = ${currentUserId()}`
     );
     if (Number(accountCount) === 0) {
         console.error('payment_accounts is empty; nothing to resolve against. Aborting.');
@@ -220,7 +222,7 @@ async function main(): Promise<void> {
     console.log(`Wrote ${written} transfer(s).`);
 }
 
-main()
+runAsOwner(main)
     .catch((error) => {
         console.error(error);
         process.exitCode = 1;

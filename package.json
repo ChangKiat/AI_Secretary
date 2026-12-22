@@ -21,6 +21,7 @@
     "dev": "tsx src/index.ts",
     "db:push:UNSAFE": "echo Refusing: never push to the shared DB. Use scripts/init-db.sql + scripts/migrate-*.sql && exit 1",
     "migrate:sheets": "tsx scripts/migrate-sheets-to-db.ts",
+    "check:ownership": "node scripts/check-ownership.mjs src scripts",
     "check:prompts": "tsx src/config/prompts/_check.ts",
     "check:message-dedup": "tsx src/services/messageDedup_check.ts",
     "check:receipts": "tsx src/services/receiptStore_check.ts",
