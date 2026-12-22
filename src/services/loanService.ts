@@ -1,5 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { requireDb } from '../db/client';
+import { currentUserId, ownedBy } from '../db/owner';
 import { fixedExpenses, loanPayments } from '../db/schema';
 
 export type LoanMethod = 'reducing' | 'flat' | 'included';
@@ -210,7 +211,7 @@ export async function getPaidLoanIdsOnDate(
         })
         .from(loanPayments)
         .where(
-            and(inArray(loanPayments.fixedExpenseId, fixedExpenseIds), eq(loanPayments.date, date))
+            and(ownedBy(loanPayments), inArray(loanPayments.fixedExpenseId, fixedExpenseIds), eq(loanPayments.date, date))
         );
     return new Set(rows.map((row) => row.fixedExpenseId));
 }
@@ -224,7 +225,7 @@ export async function applyLoanPayment(fields: {
     const [row] = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.id, fields.fixedExpenseId))
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, fields.fixedExpenseId)))
         .limit(1);
     if (!row) return null;
 
@@ -236,6 +237,7 @@ export async function applyLoanPayment(fields: {
         .from(loanPayments)
         .where(
             and(
+                ownedBy(loanPayments),
                 eq(loanPayments.fixedExpenseId, fields.fixedExpenseId),
                 eq(loanPayments.date, fields.date)
             )
@@ -262,6 +264,7 @@ export async function applyLoanPayment(fields: {
     if (!split) return null;
 
     await db.insert(loanPayments).values({
+        userId: currentUserId(),
         fixedExpenseId: fields.fixedExpenseId,
         expenseId: fields.expenseId,
         date: fields.date,
@@ -273,7 +276,7 @@ export async function applyLoanPayment(fields: {
     await db
         .update(fixedExpenses)
         .set({ remainingPrincipal: String(split.remainingAfter) })
-        .where(eq(fixedExpenses.id, fields.fixedExpenseId));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, fields.fixedExpenseId)));
 
     return { ...split, skipped: false };
 }
@@ -283,14 +286,14 @@ export async function reverseLoanPayment(expenseId: number): Promise<boolean> {
     const [payment] = await db
         .select()
         .from(loanPayments)
-        .where(eq(loanPayments.expenseId, expenseId))
+        .where(and(ownedBy(loanPayments), eq(loanPayments.expenseId, expenseId)))
         .limit(1);
     if (!payment) return false;
 
     const [loan] = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.id, payment.fixedExpenseId))
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, payment.fixedExpenseId)))
         .limit(1);
     if (loan) {
         const restored = roundMoney(
@@ -299,10 +302,10 @@ export async function reverseLoanPayment(expenseId: number): Promise<boolean> {
         await db
             .update(fixedExpenses)
             .set({ remainingPrincipal: String(restored) })
-            .where(eq(fixedExpenses.id, payment.fixedExpenseId));
+            .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, payment.fixedExpenseId)));
     }
 
-    await db.delete(loanPayments).where(eq(loanPayments.id, payment.id));
+    await db.delete(loanPayments).where(and(ownedBy(loanPayments), eq(loanPayments.id, payment.id)));
     return true;
 }
 

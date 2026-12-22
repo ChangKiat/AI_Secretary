@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import { requireDb } from '../db/client';
-import { ownedBy } from '../db/owner';
+import { currentUserId, ownedBy } from '../db/owner';
 import { expenses, trips } from '../db/schema';
 import { resolveCategory } from '../config/expenseCategories';
 import { displayPaymentMethod } from '../config/paymentMethods';
@@ -118,7 +118,7 @@ function spendMyr(row: { tripLeg: string | null; netAmount: number }): number {
 export async function listTrips(): Promise<TripWithTotals[]> {
     const db = requireDb();
     const [rows, tripRows] = await Promise.all([
-        db.select().from(trips).orderBy(desc(trips.id)),
+        db.select().from(trips).where(ownedBy(trips)).orderBy(desc(trips.id)),
         db
             .select({ id: expenses.id, tripId: expenses.tripId, tripLeg: expenses.tripLeg, amount: expenses.amount })
             .from(expenses)
@@ -145,8 +145,13 @@ export async function listTrips(): Promise<TripWithTotals[]> {
 
 export async function getTripById(id: number): Promise<Trip | null> {
     const db = requireDb();
-    const rows = await db.select().from(trips).where(eq(trips.id, id)).limit(1);
+    const rows = await db.select().from(trips).where(and(ownedBy(trips), eq(trips.id, id))).limit(1);
     return rows[0] ? mapTrip(rows[0]) : null;
+}
+
+/** Throws when an expense would be put on a trip that is not the current user's. */
+export async function requireOwnTrip(id: number): Promise<void> {
+    if (!(await getTripById(id))) throw new Error('Trip not found');
 }
 
 export async function createTrip(fields: {
@@ -160,6 +165,7 @@ export async function createTrip(fields: {
     const [row] = await db
         .insert(trips)
         .values({
+            userId: currentUserId(),
             name: fields.name.trim(),
             startDate: fields.startDate ?? null,
             endDate: fields.endDate ?? null,
@@ -192,7 +198,7 @@ export async function updateTrip(
         return getTripById(id);
     }
 
-    await db.update(trips).set(set).where(eq(trips.id, id));
+    await db.update(trips).set(set).where(and(ownedBy(trips), eq(trips.id, id)));
     return getTripById(id);
 }
 
@@ -220,7 +226,7 @@ export async function deleteTrip(id: number): Promise<boolean> {
                 .update(expenses)
                 .set({ tripId: null })
                 .where(and(ownedBy(expenses), eq(expenses.tripId, id), isNull(expenses.tripLeg)));
-            const result = await tx.delete(trips).where(eq(trips.id, id));
+            const result = await tx.delete(trips).where(and(ownedBy(trips), eq(trips.id, id)));
             return (result.count ?? 0) > 0;
         });
     } catch (err) {
@@ -295,6 +301,7 @@ export async function listLinkCandidates(start: string, end: string): Promise<Tr
 /** Group existing regular transactions into a trip. Returns number linked. */
 export async function linkExpensesToTrip(tripId: number, expenseIds: number[]): Promise<number> {
     if (expenseIds.length === 0) return 0;
+    await requireOwnTrip(tripId);
     const db = requireDb();
     const updated = await db
         .update(expenses)

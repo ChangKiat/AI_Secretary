@@ -8,7 +8,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 
-const OWNED = { expenses: 'expenses', paymentAccounts: 'payment_accounts', budgets: 'budgets' };
+const OWNED = {
+    expenses: 'expenses',
+    paymentAccounts: 'payment_accounts',
+    budgets: 'budgets',
+    incomes: 'incomes',
+    trips: 'trips',
+    fixedExpenses: 'fixed_expenses',
+    loanPayments: 'loan_payments',
+};
 const READS = new Set(['from', 'innerJoin', 'leftJoin', 'rightJoin', 'fullJoin', 'update', 'delete']);
 
 const folders = process.argv.slice(2);

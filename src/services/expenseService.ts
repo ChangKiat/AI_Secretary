@@ -14,6 +14,7 @@ import {
 import { getReimbursementsByExpenseIds, getUnlinkedIncomeTotal, deleteIncomesByExpenseId, expenseExists, getTransferFeesForSpendingSummary } from './incomeService';
 import { isMonthlyExpenseDue, isIntervalDue, lastDayOfMonth } from './fixedSchedule';
 import type { PaymentAccount } from './paymentAccountService';
+import { requireOwnTrip } from './tripService';
 import {
     computeInstallmentSplit,
     getPaidLoanIdsOnDate,
@@ -226,6 +227,7 @@ export async function appendExpense(
     options?: AppendExpenseOptions
 ): Promise<number> {
     const db = requireDb();
+    if (trip?.tripId != null) await requireOwnTrip(trip.tripId);
     const [row] = await db
         .insert(expenses)
         .values({
@@ -552,6 +554,7 @@ export async function addFixedExpense(
     })();
     const keepInstrument = resolvedCategory.toLowerCase() === 'investment';
     await db.insert(fixedExpenses).values({
+        userId: currentUserId(),
         dayOfMonth,
         amount: String(amount),
         currency: currency || 'MYR',
@@ -690,7 +693,7 @@ export async function getFixedExpensesDueOn(dateStr: string): Promise<DueFixedEx
     const rows = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.active, true));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.active, true)));
 
     const due = rows.filter((row) => isFixedExpenseDueOn(row, year, month, day));
 
@@ -742,7 +745,7 @@ export async function updateFixedExpensePrice(
     const rows = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.active, true));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.active, true)));
 
     const match = rows.find((r) =>
         r.description.toLowerCase().includes(searchDescription.toLowerCase())
@@ -753,7 +756,7 @@ export async function updateFixedExpensePrice(
     await db
         .update(fixedExpenses)
         .set({ amount: String(newAmount) })
-        .where(eq(fixedExpenses.id, match.id));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, match.id)));
 
     return true;
 }
@@ -763,7 +766,7 @@ export async function getAllFixedExpenses() {
     const rows = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.active, true));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.active, true)));
 
     return rows.map((row) => ({
         day: row.dayOfMonth,
@@ -782,7 +785,7 @@ export async function deleteFixedExpense(
     const rows = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.active, true));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.active, true)));
 
     const match = rows.find((r) =>
         r.description.toLowerCase().includes(searchDescription.toLowerCase())
@@ -793,7 +796,7 @@ export async function deleteFixedExpense(
     await db
         .update(fixedExpenses)
         .set({ active: false })
-        .where(eq(fixedExpenses.id, match.id));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, match.id)));
 
     return true;
 }
@@ -832,6 +835,7 @@ export async function updateExpense(
         // Throws "Unknown payment account: …" before anything is written.
         set.paymentMethod = guardAccountWrite(fields.paymentMethod, current.paymentMethod);
     }
+    if (fields.tripId != null) await requireOwnTrip(fields.tripId);
     if (fields.tripId !== undefined) set.tripId = fields.tripId;
     if (fields.tripLeg !== undefined) set.tripLeg = fields.tripLeg;
     if (fields.fxAmount !== undefined) {
@@ -889,7 +893,7 @@ export async function getActiveFixedExpenses() {
     const rows = await db
         .select()
         .from(fixedExpenses)
-        .where(eq(fixedExpenses.active, true));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.active, true)));
 
     return rows.map((row) => ({
         id: row.id,
@@ -960,7 +964,7 @@ export async function updateFixedExpenseById(
                 toInvestmentAccount: fixedExpenses.toInvestmentAccount,
             })
             .from(fixedExpenses)
-            .where(and(eq(fixedExpenses.id, id), eq(fixedExpenses.active, true)))
+            .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, id), eq(fixedExpenses.active, true)))
             .limit(1);
         if (!current) return false;
         // Throws "Unknown payment account: …" before anything is written.
@@ -990,7 +994,7 @@ export async function updateFixedExpenseById(
     const result = await db
         .update(fixedExpenses)
         .set(set)
-        .where(and(eq(fixedExpenses.id, id), eq(fixedExpenses.active, true)));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, id), eq(fixedExpenses.active, true)));
 
     return (result.count ?? 0) > 0;
 }
@@ -1000,7 +1004,7 @@ export async function deactivateFixedExpenseById(id: number): Promise<boolean> {
     const result = await db
         .update(fixedExpenses)
         .set({ active: false })
-        .where(and(eq(fixedExpenses.id, id), eq(fixedExpenses.active, true)));
+        .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.id, id), eq(fixedExpenses.active, true)));
 
     return (result.count ?? 0) > 0;
 }

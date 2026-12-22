@@ -41,9 +41,9 @@ const COLUMNS = [
 
 type ColumnRef = (typeof COLUMNS)[number];
 
-/** Only the owner's rows, for the tables that are scoped per user so far. */
+/** Only the owner's rows; interest_schedules is not scoped per user yet. */
 function ownRows(table: string) {
-    return table === 'expenses' ? sql`user_id = ${currentUserId()}` : sql`true`;
+    return table !== 'interest_schedules' ? sql`user_id = ${currentUserId()}` : sql`true`;
 }
 
 interface StoredValue {
@@ -233,7 +233,7 @@ async function printOtherAudits(db: Db): Promise<void> {
 
     const staleFees = await db.execute<{ id: number; category: string; transfer_fee: string }>(
         sql`SELECT id, category, transfer_fee FROM incomes
-            WHERE category <> 'Account transfer' AND transfer_fee IS NOT NULL
+            WHERE user_id = ${currentUserId()} AND category <> 'Account transfer' AND transfer_fee IS NOT NULL
             ORDER BY id`
     );
     console.log(`\nStale transfer fees (incomes not 'Account transfer' with transfer_fee): ${staleFees.length}`);
@@ -246,7 +246,7 @@ async function printOtherAudits(db: Db): Promise<void> {
 
     const staleLinks = await db.execute<{ id: number; category: string; instrument_id: number; description: string }>(
         sql`SELECT id, category, instrument_id, description FROM fixed_expenses
-            WHERE instrument_id IS NOT NULL AND lower(category) <> 'investment'
+            WHERE user_id = ${currentUserId()} AND instrument_id IS NOT NULL AND lower(category) <> 'investment'
             ORDER BY id`
     );
     console.log(`\nStale holding links (non-Investment fixed expenses with instrument_id): ${staleLinks.length}`);
@@ -269,7 +269,7 @@ async function printOtherAudits(db: Db): Promise<void> {
         sql`SELECT id, description, day_of_month, start_month, frequency_months, payment_method,
                    to_char(created_at, 'YYYY-MM-DD') AS created
             FROM fixed_expenses
-            WHERE active AND day_of_month > 28
+            WHERE user_id = ${currentUserId()} AND active AND day_of_month > 28
             ORDER BY id`
     );
     if (fixed.length === 0) console.log('  Fixed expenses: none with day_of_month > 28');
@@ -307,7 +307,7 @@ async function printOtherAudits(db: Db): Promise<void> {
     for (const s of interest) {
         const logged = await db.execute<{ ym: string }>(
             sql`SELECT DISTINCT substr(date, 1, 7) AS ym FROM incomes
-                WHERE category = 'Interest' AND description = ${s.description}`
+                WHERE user_id = ${currentUserId()} AND category = 'Interest' AND description = ${s.description}`
         );
         const loggedMonths = new Set(logged.map((r) => r.ym));
         const due = shortMonthsSince(s.created, today, s.day_of_month);

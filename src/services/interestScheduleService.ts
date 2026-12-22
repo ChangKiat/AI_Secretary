@@ -176,7 +176,7 @@ async function getInterestBearingBalanceAsOf(accountName: string, asOfDate: stri
     const db = requireDb();
     const [expenseRows, incomeRows, fdLocked] = await Promise.all([
         db.select().from(expenses).where(and(ownedBy(expenses), lte(expenses.date, asOfDate))),
-        db.select().from(incomes).where(lte(incomes.date, asOfDate)),
+        db.select().from(incomes).where(and(ownedBy(incomes), lte(incomes.date, asOfDate))),
         getFdLockedForAccount(account.id),
     ]);
 
@@ -242,6 +242,7 @@ async function getLastInterestDate(
         .from(incomes)
         .where(
             and(
+                ownedBy(incomes),
                 eq(incomes.category, 'Interest'),
                 eq(incomes.paymentMethod, paymentMethod),
                 eq(incomes.description, description)
@@ -451,6 +452,7 @@ export async function accrueInterestForSchedule(
         .from(incomes)
         .where(
             and(
+                ownedBy(incomes),
                 eq(incomes.category, 'Interest'),
                 eq(incomes.date, accrualDate),
                 eq(incomes.paymentMethod, schedule.paymentMethod),

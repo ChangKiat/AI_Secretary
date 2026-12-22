@@ -575,7 +575,7 @@ export async function updateInstrument(
             await tx
                 .update(fixedExpenses)
                 .set({ instrumentId: null })
-                .where(eq(fixedExpenses.instrumentId, id));
+                .where(and(ownedBy(fixedExpenses), eq(fixedExpenses.instrumentId, id)));
         });
         return;
     }

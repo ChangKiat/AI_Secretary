@@ -47,9 +47,11 @@ and both throw when there is no current user. Account and category caches, and t
 bot's AI models, are kept per user. `npm run check:ownership` fails on a query that
 forgets its owner; extend its `OWNED` list table by table.
 
-Done: `expenses`, `payment_accounts`, `budgets` (bot and Dashboard).
+Done: `expenses`, `payment_accounts`, `budgets`, `incomes`, `trips`,
+`fixed_expenses`, `loan_payments` (bot and Dashboard). An expense can only join the
+user's own trip, and an income can only link to the user's own expense.
 
-Not yet: incomes, trips, bills, loans, interest, investments, car, tax, assets,
+Not yet: interest, investments, car, tax, assets,
 health, and ownership checks on IDs that point at them. The mobile server is not
 scoped at all: rows it adds have no owner, so scoped apps do not show them. Update
 it before using it with this version. The daily jobs work on the owner's data only.

@@ -87,7 +87,7 @@ async function readCandidateRows(): Promise<CandidateRow[]> {
                    f.payment_method, f.to_investment_account
             FROM fixed_expenses f
             JOIN expenses e ON e.description=f.description AND e.category=f.category AND e.amount=f.amount
-            WHERE e.user_id = ${currentUserId()} AND lower(f.category)='other' AND f.payment_method IS NOT NULL AND f.to_investment_account IS NOT NULL
+            WHERE e.user_id = ${currentUserId()} AND f.user_id = ${currentUserId()} AND lower(f.category)='other' AND f.payment_method IS NOT NULL AND f.to_investment_account IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM incomes i WHERE i.expense_id=e.id AND i.category='Account transfer')
             ORDER BY e.date, e.id, f.id`
     );
