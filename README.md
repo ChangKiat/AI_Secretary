@@ -81,6 +81,8 @@ Back up first (Supabase → Database → Backups, or `pg_dump`). Check which col
 
 30. `migrate-car-service-visit-type.sql` adds the visit type used by the Dashboard Car tab. Existing visits default to normal service. Requires migration 23.
 31. `migrate-car-repair-odometer.sql` allows accessory repairs without a mileage reading. Requires migration 30.
+32. `migrate-users.sql` adds the accounts table. Safe to run twice.
+33. `migrate-data-ownership.sql` adds an owner to every data table. **Run before deploying the `multi-user` branch of the bot or the Dashboard**, with the apps stopped, and follow [`MULTI_USER.md`](MULTI_USER.md): it needs the owner's `users` row and a session setting. Requires migration 32.
 
 Receipt follow-ups: reply to the original upload or any of the bot's responses for that upload. The bot reloads linked expense/meal rows and the original image/PDF after restart. Meal-selection replies to an expense confirmation go to meal; payment edits still go to expense. Links are scoped to bot, chat, and sender. New uploads create new receipt contexts; unrelated messages without an explicit reply do not guess a receipt. Original Telegram file references and captions are stored server-side (including non-receipt media, since classification happens later). Edits/deletions are reflected on the next follow-up. No duplicate expense is created by a follow-up when an expense is already linked. If the original file cannot be downloaded, the bot uses saved rows and asks when the requested item cannot be identified.
 

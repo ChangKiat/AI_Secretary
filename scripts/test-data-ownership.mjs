@@ -11,7 +11,7 @@ const migration = await readFile(new URL('./migrate-data-ownership.sql', import.
 const finance = ['trips', 'expenses', 'incomes', 'budgets', 'fixed_expenses',
     'loan_payments', 'interest_schedules', 'payment_accounts', 'investment_instruments',
     'investment_events', 'investment_lots', 'car_service_visits', 'car_service_items',
-    'tax_relief_claims', 'tax_relief_receipts'];
+    'tax_relief_claims', 'tax_relief_receipts', 'assets'];
 const health = ['workouts', 'meals', 'user_settings', 'body_weight_logs', 'daily_activity_logs'];
 try {
     await sql.unsafe(`CREATE SCHEMA ${schema}`);
@@ -28,6 +28,10 @@ try {
     }
     await sql.unsafe('CREATE TABLE tax_relief_documents (id serial PRIMARY KEY, owner_email text)');
     await sql`INSERT INTO tax_relief_documents (owner_email) VALUES ('SECOND@example.com'), ('unknown@example.com')`;
+    await sql.unsafe('CREATE TABLE bill_splits (id serial PRIMARY KEY, expense_id integer NOT NULL)');
+    await sql.unsafe('CREATE TABLE bill_split_shares (id serial PRIMARY KEY, split_id integer NOT NULL)');
+    await sql`INSERT INTO bill_splits (expense_id) VALUES (1)`;
+    await sql`INSERT INTO bill_split_shares (split_id) VALUES (1), (1)`;
     await assert.rejects(sql.unsafe(migration), /legacy_owner_email/);
     await sql.unsafe('ROLLBACK');
     await sql`SELECT set_config('app.legacy_owner_email', 'owner@example.com', false)`;
@@ -39,17 +43,27 @@ try {
         assert.deepEqual((await sql.unsafe(`SELECT user_id FROM ${table} ORDER BY id`)).map(r => r.user_id), [1, 2, null]);
     }
     assert.deepEqual((await sql`SELECT user_id FROM tax_relief_documents ORDER BY id`).map(r => r.user_id), [2, null]);
+    assert.deepEqual((await sql`SELECT user_id FROM bill_splits`).map(r => r.user_id), [1]);
+    assert.deepEqual((await sql`SELECT user_id FROM bill_split_shares`).map(r => r.user_id), [1, 1]);
     await sql`UPDATE expenses SET user_id = 2`;
+    // A split added later follows its expense's owner, not the legacy owner.
+    await sql`INSERT INTO bill_splits (expense_id) VALUES (1)`;
+    await sql`INSERT INTO bill_split_shares (split_id) VALUES (2)`;
     await sql.unsafe(migration);
+    assert.deepEqual((await sql`SELECT user_id FROM bill_splits ORDER BY id`).map(r => r.user_id), [1, 2]);
+    assert.deepEqual((await sql`SELECT user_id FROM bill_split_shares ORDER BY id`).map(r => r.user_id), [1, 1, 2]);
     assert.equal((await sql`SELECT user_id FROM expenses`)[0].user_id, 2);
     await assert.rejects(sql`UPDATE expenses SET user_id = 999`, e => e.code === '23503');
+    // Optional tables may be absent: the migration skips them.
+    await sql.unsafe('DROP TABLE assets, bill_split_shares, bill_splits');
+    await sql.unsafe(migration);
     // A missing required table must roll back preceding changes in the same migration.
     await sql`UPDATE trips SET user_id = NULL`;
     await sql.unsafe('DROP TABLE expenses');
     await assert.rejects(sql.unsafe(migration), /Required table expenses is missing/);
     await sql.unsafe('ROLLBACK');
     assert.equal((await sql`SELECT user_id FROM trips`)[0].user_id, null);
-    console.log('PASS: owner validation, backfill, identity matching, repeat runs, FK enforcement and rollback');
+    console.log('PASS: owner validation, backfill, identity matching, split inheritance, optional tables, repeat runs, FK enforcement and rollback');
 } finally {
     await sql.unsafe('ROLLBACK').catch(() => {});
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});

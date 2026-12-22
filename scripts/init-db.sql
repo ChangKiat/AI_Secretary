@@ -350,3 +350,28 @@ CREATE INDEX IF NOT EXISTS expenses_receipt_id_idx ON expenses(receipt_id);
 CREATE INDEX IF NOT EXISTS meals_receipt_id_idx ON meals(receipt_id);
 ALTER TABLE telegram_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE telegram_receipt_messages ENABLE ROW LEVEL SECURITY;
+
+-- Multi-user accounts and row owners (migrate-users.sql, migrate-data-ownership.sql).
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    telegram_user_id BIGINT UNIQUE,
+    telegram_link_code TEXT UNIQUE,
+    telegram_link_code_expires_at TIMESTAMPTZ,
+    created_at TIMESTAMP DEFAULT now() NOT NULL
+);
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY[
+        'trips', 'expenses', 'incomes', 'budgets', 'fixed_expenses', 'loan_payments',
+        'interest_schedules', 'payment_accounts', 'investment_instruments', 'investment_events',
+        'investment_lots', 'car_service_visits', 'car_service_items', 'workouts', 'meals',
+        'user_settings', 'body_weight_logs', 'daily_activity_logs'
+    ] LOOP
+        EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id)', t);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (user_id)', t || '_user_id_idx', t);
+    END LOOP;
+END $$;

@@ -7,15 +7,31 @@ bot messages remain owner-only. Do not remove those gates yet.
 
 `scripts/migrate-data-ownership.sql` adds nullable `user_id` foreign keys and
 indexes. The corresponding Drizzle fields are present in both repositories.
-Run `migrate-users.sql` first, then sign in and link the original owner's account.
-On the same database connection, set `app.legacy_owner_email` to that account's
-email before running the ownership migration. The migration is transactional,
+
+1. Back up, then stop the bot, the Dashboard and the mobile server.
+2. Run `migrate-users.sql`.
+3. Create the owner's row, using their Google email in lowercase:
+   `INSERT INTO users (email, telegram_user_id) VALUES ('owner@example.com', 123456789);`
+4. On the same connection as step 5, run
+   `SELECT set_config('app.legacy_owner_email', 'owner@example.com', false);`
+5. Run `migrate-data-ownership.sql`. If it stops on a lock timeout, nothing was
+   changed; find what is still connected and run it again.
+6. Deploy the `multi-user` branches. Not earlier: their code reads `user_id`, so
+   pages fail without the column.
+
+The migration is transactional,
 rerunnable, and preserves rows with an existing owner assignment.
 
 Legacy finance/car/tax claims belong to the explicitly selected original owner.
 Health rows are matched by Telegram ID; tax documents are matched by email.
+A bill split takes its expense's owner, and each share its split's owner.
 Unmatched health/documents remain unassigned for manual review, never silently
-assigned to another person. Optional tax tables are skipped if absent.
+assigned to another person. Optional tax, asset and bill
+split tables are skipped with a notice if absent. Rerun the migration after
+creating a bill split table later; the Dashboard's own scripts add the column.
+
+Not covered on purpose: `telegram_receipts` is already keyed by Telegram ID, and
+`scheduled_job_runs` / `scheduler_settings` are global until jobs run per user.
 
 This is a transition schema: old writes still leave `user_id` null. Re-run the
 backfill under a write freeze before the final cutover. Do not run this backfill

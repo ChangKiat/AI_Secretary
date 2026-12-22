@@ -9,3 +9,5 @@ CREATE TABLE IF NOT EXISTS users (
   telegram_link_code_expires_at timestamptz,
   created_at timestamp DEFAULT now() NOT NULL
 );
+-- Keeps emails and link codes out of Supabase's public API; the apps connect as the table owner.
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
