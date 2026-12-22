@@ -1,7 +1,7 @@
 import { and, desc, eq, lte } from 'drizzle-orm';
 import { resolvePaymentMethod } from '../config/paymentMethods';
 import { requireDb } from '../db/client';
-import { ownedBy } from '../db/owner';
+import { currentUserId, ownedBy } from '../db/owner';
 import { expenses, incomes, interestSchedules, investmentInstruments } from '../db/schema';
 import { lastDayOfMonth } from './fixedSchedule';
 import { appendIncome, parseStoredTransferFee } from './incomeService';
@@ -150,6 +150,7 @@ async function getFdLockedForAccount(accountId: number): Promise<number> {
         .from(investmentInstruments)
         .where(
             and(
+                ownedBy(investmentInstruments),
                 eq(investmentInstruments.paymentAccountId, accountId),
                 eq(investmentInstruments.active, true),
                 eq(investmentInstruments.kind, 'fd')
@@ -266,6 +267,7 @@ export async function addInterestSchedule(fields: {
     const resolvedAccount = await resolveDebitPaymentAccount(fields.paymentMethod);
     const db = requireDb();
     await db.insert(interestSchedules).values({
+        userId: currentUserId(),
         paymentMethod: resolvedAccount,
         frequency: fields.frequency,
         dayOfMonth: fields.frequency === 'monthly' ? fields.dayOfMonth! : null,
@@ -284,7 +286,7 @@ export async function getActiveInterestSchedules(): Promise<InterestScheduleRow[
     const rows = await db
         .select()
         .from(interestSchedules)
-        .where(eq(interestSchedules.active, true));
+        .where(and(ownedBy(interestSchedules), eq(interestSchedules.active, true)));
     return rows.map(mapRow);
 }
 
@@ -304,7 +306,7 @@ export async function updateInterestScheduleById(
     const existing = await db
         .select()
         .from(interestSchedules)
-        .where(and(eq(interestSchedules.id, id), eq(interestSchedules.active, true)))
+        .where(and(ownedBy(interestSchedules), eq(interestSchedules.id, id), eq(interestSchedules.active, true)))
         .limit(1);
     if (!existing[0]) return false;
 
@@ -352,7 +354,7 @@ export async function updateInterestScheduleById(
     const result = await db
         .update(interestSchedules)
         .set(set)
-        .where(and(eq(interestSchedules.id, id), eq(interestSchedules.active, true)));
+        .where(and(ownedBy(interestSchedules), eq(interestSchedules.id, id), eq(interestSchedules.active, true)));
     return (result.count ?? 0) > 0;
 }
 
@@ -361,7 +363,7 @@ export async function deactivateInterestScheduleById(id: number): Promise<boolea
     const result = await db
         .update(interestSchedules)
         .set({ active: false })
-        .where(and(eq(interestSchedules.id, id), eq(interestSchedules.active, true)));
+        .where(and(ownedBy(interestSchedules), eq(interestSchedules.id, id), eq(interestSchedules.active, true)));
     return (result.count ?? 0) > 0;
 }
 
@@ -372,7 +374,7 @@ export async function deactivateInterestScheduleByDescription(
     const rows = await db
         .select()
         .from(interestSchedules)
-        .where(eq(interestSchedules.active, true));
+        .where(and(ownedBy(interestSchedules), eq(interestSchedules.active, true)));
     const match = rows.find((r) =>
         r.description.toLowerCase().includes(searchDescription.toLowerCase())
     );
@@ -380,7 +382,7 @@ export async function deactivateInterestScheduleByDescription(
     await db
         .update(interestSchedules)
         .set({ active: false })
-        .where(eq(interestSchedules.id, match.id));
+        .where(and(ownedBy(interestSchedules), eq(interestSchedules.id, match.id)));
     return true;
 }
 

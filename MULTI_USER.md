@@ -48,13 +48,19 @@ bot's AI models, are kept per user. `npm run check:ownership` fails on a query t
 forgets its owner; extend its `OWNED` list table by table.
 
 Done: `expenses`, `payment_accounts`, `budgets`, `incomes`, `trips`,
-`fixed_expenses`, `loan_payments` (bot and Dashboard). An expense can only join the
-user's own trip, and an income can only link to the user's own expense.
+`fixed_expenses`, `loan_payments`, `interest_schedules`, `investment_instruments`,
+`investment_events`, `investment_lots` (bot and Dashboard). Linked records must be
+the user's own: an expense's trip, an income's or holding buy's expense, and a
+bill's holding.
 
-Not yet: interest, investments, car, tax, assets,
+Not yet: car, tax, assets,
 health, and ownership checks on IDs that point at them. The mobile server is not
 scoped at all: rows it adds have no owner, so scoped apps do not show them. Update
 it before using it with this version. The daily jobs work on the owner's data only.
+
+`user_settings` counts as health but also holds the salary, which the Dashboard's
+`/api/expenses/overview` and the expenses sync status read by `TELEGRAM_USER_ID`:
+scope those two as well, or another user would see the owner's salary.
 
 Known issue for a new user: two first requests at the same moment can both try to
 create their `user_settings` row, and one fails once. Fix it with the health tables.

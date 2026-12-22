@@ -2,7 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { requireDb } from '../db/client';
 import { currentUserId, ownedBy } from '../db/owner';
 import { currentReceiptId } from './receiptContext';
-import { expenses, fixedExpenses, investmentEvents } from '../db/schema';
+import { expenses, fixedExpenses, investmentEvents, investmentInstruments } from '../db/schema';
 import { getExpenseCategories, resolveCategory } from '../config/expenseCategories';
 import {
     displayPaymentMethod,
@@ -531,6 +531,15 @@ export async function getSpendingSummary(
     };
 }
 
+/** Throws when a bill would contribute to a holding that is not the current user's. */
+async function requireOwnHolding(id: number): Promise<void> {
+    const rows = await requireDb()
+        .select({ id: investmentInstruments.id })
+        .from(investmentInstruments)
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, id)));
+    if (rows.length === 0) throw new Error('Holding not found');
+}
+
 export async function addFixedExpense(
     dayOfMonth: number,
     amount: number,
@@ -553,6 +562,7 @@ export async function addFixedExpense(
         return c === 'investment' || c === 'other';
     })();
     const keepInstrument = resolvedCategory.toLowerCase() === 'investment';
+    if (keepInstrument && instrumentId != null) await requireOwnHolding(instrumentId);
     await db.insert(fixedExpenses).values({
         userId: currentUserId(),
         dayOfMonth,
@@ -648,6 +658,7 @@ export async function isFixedContributionRecorded(
         .leftJoin(expenses, and(ownedBy(expenses), eq(expenses.id, investmentEvents.linkedExpenseId)))
         .where(
             and(
+                ownedBy(investmentEvents),
                 eq(investmentEvents.instrumentId, exp.instrumentId),
                 eq(investmentEvents.eventType, 'buy'),
                 eq(investmentEvents.date, exp.date)
@@ -882,7 +893,7 @@ export async function deleteExpense(id: number): Promise<boolean> {
     await db
         .update(investmentEvents)
         .set({ linkedExpenseId: null })
-        .where(eq(investmentEvents.linkedExpenseId, id));
+        .where(and(ownedBy(investmentEvents), eq(investmentEvents.linkedExpenseId, id)));
     await deleteIncomesByExpenseId(id);
     const result = await db.delete(expenses).where(and(ownedBy(expenses), eq(expenses.id, id)));
     return (result.count ?? 0) > 0;
@@ -982,6 +993,7 @@ export async function updateFixedExpenseById(
 
     if (fields.instrumentId !== undefined) set.instrumentId = fields.instrumentId;
     if (dropsInstrument) set.instrumentId = null;
+    if (set.instrumentId != null) await requireOwnHolding(Number(set.instrumentId));
 
     if (nextCategory && nextCategory.toLowerCase() !== 'loan') {
         Object.assign(set, loanColumnsForCategory(nextCategory, null));

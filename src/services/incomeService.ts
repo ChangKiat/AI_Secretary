@@ -262,8 +262,8 @@ function normalizeIncomePaymentFields(
     };
 }
 
-/** Throws when an income would be linked to an expense that is not the current user's. */
-async function requireOwnExpense(expenseId: number, db: DbExecutor): Promise<void> {
+/** Throws when a record would be linked to an expense that is not the current user's. */
+export async function requireOwnExpense(expenseId: number, db: DbExecutor): Promise<void> {
     const rows = await db
         .select({ id: expenses.id })
         .from(expenses)
@@ -548,7 +548,7 @@ export async function deleteIncome(id: number): Promise<boolean> {
     await db
         .update(investmentEvents)
         .set({ linkedIncomeId: null })
-        .where(eq(investmentEvents.linkedIncomeId, id));
+        .where(and(ownedBy(investmentEvents), eq(investmentEvents.linkedIncomeId, id)));
     const result = await db.delete(incomes).where(and(ownedBy(incomes), eq(incomes.id, id)));
     return (result.count ?? 0) > 0;
 }
@@ -640,7 +640,7 @@ export async function deleteIncomesByExpenseId(expenseId: number): Promise<numbe
         await db
             .update(investmentEvents)
             .set({ linkedIncomeId: null })
-            .where(inArray(investmentEvents.linkedIncomeId, ids));
+            .where(and(ownedBy(investmentEvents), inArray(investmentEvents.linkedIncomeId, ids)));
     }
     const result = await db.delete(incomes).where(and(ownedBy(incomes), eq(incomes.expenseId, expenseId)));
     return result.count ?? 0;

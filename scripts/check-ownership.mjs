@@ -16,6 +16,10 @@ const OWNED = {
     trips: 'trips',
     fixedExpenses: 'fixed_expenses',
     loanPayments: 'loan_payments',
+    interestSchedules: 'interest_schedules',
+    investmentInstruments: 'investment_instruments',
+    investmentEvents: 'investment_events',
+    investmentLots: 'investment_lots',
 };
 const READS = new Set(['from', 'innerJoin', 'leftJoin', 'rightJoin', 'fullJoin', 'update', 'delete']);
 

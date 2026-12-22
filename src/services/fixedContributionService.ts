@@ -61,7 +61,7 @@ async function findUnclaimedBillExpense(
             buyEventId: investmentEvents.id,
         })
         .from(expenses)
-        .leftJoin(investmentEvents, eq(investmentEvents.linkedExpenseId, expenses.id))
+        .leftJoin(investmentEvents, and(ownedBy(investmentEvents), eq(investmentEvents.linkedExpenseId, expenses.id)))
         .where(
             and(
                 ownedBy(expenses),
@@ -236,7 +236,7 @@ export async function attachHoldingContributionStatus<
         const instruments = await db
             .select({ id: investmentInstruments.id, name: investmentInstruments.name })
             .from(investmentInstruments)
-            .where(inArray(investmentInstruments.id, ids));
+            .where(and(ownedBy(investmentInstruments), inArray(investmentInstruments.id, ids)));
         for (const row of instruments) {
             nameById.set(row.id, row.name);
         }
@@ -257,6 +257,7 @@ export async function attachHoldingContributionStatus<
             .leftJoin(expenses, and(ownedBy(expenses), eq(expenses.id, investmentEvents.linkedExpenseId)))
             .where(
                 and(
+                    ownedBy(investmentEvents),
                     inArray(investmentEvents.instrumentId, ids),
                     eq(investmentEvents.eventType, 'buy'),
                     inArray(investmentEvents.date, dates)

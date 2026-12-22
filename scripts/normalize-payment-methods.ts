@@ -41,11 +41,6 @@ const COLUMNS = [
 
 type ColumnRef = (typeof COLUMNS)[number];
 
-/** Only the owner's rows; interest_schedules is not scoped per user yet. */
-function ownRows(table: string) {
-    return table !== 'interest_schedules' ? sql`user_id = ${currentUserId()}` : sql`true`;
-}
-
 interface StoredValue {
     col: ColumnRef;
     /** null = SQL NULL */
@@ -110,7 +105,7 @@ async function readStoredValues(db: Db): Promise<StoredValue[]> {
         const rows = await db.execute<{ value: string | null; n: number }>(
             sql`SELECT ${sql.identifier(col.column)} AS value, count(*)::int AS n
                 FROM ${sql.identifier(col.table)}
-                WHERE ${ownRows(col.table)}
+                WHERE user_id = ${currentUserId()}
                 GROUP BY 1
                 ORDER BY 2 DESC, 1`
         );
@@ -240,7 +235,7 @@ async function printOtherAudits(db: Db): Promise<void> {
     for (const r of staleFees) console.log(`  income #${r.id} ${q(r.category)} fee ${r.transfer_fee}`);
     if (staleFees.length > 0) {
         console.log(
-            "  Fix by hand: UPDATE incomes SET transfer_fee = NULL WHERE category <> 'Account transfer' AND transfer_fee IS NOT NULL;"
+            `  Fix by hand: UPDATE incomes SET transfer_fee = NULL WHERE user_id = ${currentUserId()} AND category <> 'Account transfer' AND transfer_fee IS NOT NULL;`
         );
     }
 
@@ -300,7 +295,7 @@ async function printOtherAudits(db: Db): Promise<void> {
         sql`SELECT id, description, payment_method, day_of_month, fixed_amount,
                    to_char(created_at, 'YYYY-MM-DD') AS created
             FROM interest_schedules
-            WHERE active AND frequency = 'monthly' AND day_of_month > 28
+            WHERE user_id = ${currentUserId()} AND active AND frequency = 'monthly' AND day_of_month > 28
             ORDER BY id`
     );
     if (interest.length === 0) console.log('  Interest schedules: none monthly with day_of_month > 28');
@@ -332,7 +327,7 @@ async function applyRewrites(db: Db, rewrites: Rewrite[]): Promise<void> {
             for (const r of forTable) {
                 const column = sql.identifier(r.col.column);
                 const result = await tx.execute(
-                    sql`UPDATE ${sql.identifier(table)} SET ${column} = ${r.to} WHERE ${column} = ${r.from} AND ${ownRows(table)}`
+                    sql`UPDATE ${sql.identifier(table)} SET ${column} = ${r.to} WHERE ${column} = ${r.from} AND user_id = ${currentUserId()}`
                 );
                 console.log(`  ${label(r.col)}: ${q(r.from)} -> ${q(r.to)} (${r.reason}) updated ${result.count} row(s)`);
             }

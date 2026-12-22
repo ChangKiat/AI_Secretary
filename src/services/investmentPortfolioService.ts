@@ -12,7 +12,7 @@ import {
 import { resolveCategory } from '../config/expenseCategories';
 import { resolvePaymentMethod } from '../config/paymentMethods';
 import { appendExpense } from './expenseService';
-import { appendIncome, type DbExecutor } from './incomeService';
+import { appendIncome, requireOwnExpense, type DbExecutor } from './incomeService';
 import { getPaymentAccountById } from './paymentAccountService';
 
 export type InstrumentKind = 'equity' | 'fund' | 'fd' | 'other';
@@ -248,7 +248,7 @@ export async function sumFdLockedByAccount(): Promise<Map<number, number>> {
     const rows = await db
         .select()
         .from(investmentInstruments)
-        .where(and(eq(investmentInstruments.active, true), eq(investmentInstruments.kind, 'fd')));
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.active, true), eq(investmentInstruments.kind, 'fd')));
     const result = new Map<number, number>();
     for (const row of rows) {
         const principal = roundMoney(parseNum(row.principal));
@@ -267,7 +267,7 @@ export async function listInvestedExpenseIds(): Promise<Set<number>> {
     const rows = await db
         .select({ expenseId: investmentEvents.linkedExpenseId })
         .from(investmentEvents)
-        .where(and(eq(investmentEvents.eventType, 'buy'), isNotNull(investmentEvents.linkedExpenseId)));
+        .where(and(ownedBy(investmentEvents), eq(investmentEvents.eventType, 'buy'), isNotNull(investmentEvents.linkedExpenseId)));
     return new Set(rows.map((row) => row.expenseId!));
 }
 
@@ -276,7 +276,7 @@ export async function getInstrumentById(id: number): Promise<InvestmentInstrumen
     const [row] = await db
         .select()
         .from(investmentInstruments)
-        .where(eq(investmentInstruments.id, id))
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, id)))
         .limit(1);
     return row ? mapInstrument(row) : null;
 }
@@ -296,12 +296,11 @@ export async function listInstrumentsForAccount(
         .select()
         .from(investmentInstruments)
         .where(
-            includeInactive
-                ? eq(investmentInstruments.paymentAccountId, paymentAccountId)
-                : and(
-                      eq(investmentInstruments.paymentAccountId, paymentAccountId),
-                      eq(investmentInstruments.active, true)
-                  )
+            and(
+                ownedBy(investmentInstruments),
+                eq(investmentInstruments.paymentAccountId, paymentAccountId),
+                includeInactive ? undefined : eq(investmentInstruments.active, true)
+            )
         )
         .orderBy(asc(investmentInstruments.name));
     return rows.map(mapInstrument);
@@ -333,6 +332,7 @@ export async function listActiveFundHoldings(): Promise<FundHolding[]> {
         )
         .where(
             and(
+                ownedBy(investmentInstruments),
                 eq(investmentInstruments.active, true),
                 eq(investmentInstruments.kind, 'fund'),
                 eq(paymentAccounts.active, true),
@@ -480,6 +480,7 @@ export async function createInstrument(fields: {
     const [row] = await db
         .insert(investmentInstruments)
         .values({
+            userId: currentUserId(),
             paymentAccountId: fields.paymentAccountId,
             kind: fields.kind,
             name,
@@ -571,7 +572,7 @@ export async function updateInstrument(
         // ON DELETE SET NULL would), so they fall back to plain Investment bills in both apps
         // instead of failing every contribution run.
         await db.transaction(async (tx) => {
-            await tx.update(investmentInstruments).set(patch).where(eq(investmentInstruments.id, id));
+            await tx.update(investmentInstruments).set(patch).where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, id)));
             await tx
                 .update(fixedExpenses)
                 .set({ instrumentId: null })
@@ -579,7 +580,7 @@ export async function updateInstrument(
         });
         return;
     }
-    await db.update(investmentInstruments).set(patch).where(eq(investmentInstruments.id, id));
+    await db.update(investmentInstruments).set(patch).where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, id)));
 }
 
 export async function deactivateInstrument(id: number): Promise<void> {
@@ -593,6 +594,7 @@ async function listOpenLots(instrumentId: number): Promise<InvestmentLot[]> {
         .from(investmentLots)
         .where(
             and(
+                ownedBy(investmentLots),
                 eq(investmentLots.instrumentId, instrumentId),
                 gt(investmentLots.remainingQty, '0')
             )
@@ -660,7 +662,7 @@ export async function sumHoldingsByAccount(): Promise<{
     const instruments = await db
         .select()
         .from(investmentInstruments)
-        .where(eq(investmentInstruments.active, true));
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.active, true)));
     const marketValue = new Map<number, number>();
     const costBasisByAccount = new Map<number, number>();
     const unrealizedGain = new Map<number, number>();
@@ -674,7 +676,7 @@ export async function sumHoldingsByAccount(): Promise<{
     const lots = await db
         .select()
         .from(investmentLots)
-        .where(inArray(investmentLots.instrumentId, ids));
+        .where(and(ownedBy(investmentLots), inArray(investmentLots.instrumentId, ids)));
 
     const lotsByInstrument = new Map<number, InvestmentLot[]>();
     for (const row of lots) {
@@ -812,7 +814,7 @@ export async function getPortfolioSummary(paymentAccountId: number): Promise<Por
         const eventRows = await db
             .select()
             .from(investmentEvents)
-            .where(inArray(investmentEvents.instrumentId, instrumentIds))
+            .where(and(ownedBy(investmentEvents), inArray(investmentEvents.instrumentId, instrumentIds)))
             .orderBy(desc(investmentEvents.date), desc(investmentEvents.id));
         events = eventRows.map(mapEvent);
         for (const event of events) {
@@ -877,6 +879,7 @@ export async function recordBuy(fields: {
     const [eventRow] = await db
         .insert(investmentEvents)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             eventType: 'buy',
             date: fields.date,
@@ -891,6 +894,7 @@ export async function recordBuy(fields: {
     const [lotRow] = await db
         .insert(investmentLots)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             openedAt: fields.date,
             quantity: String(quantity),
@@ -906,7 +910,7 @@ export async function recordBuy(fields: {
             lastPrice: String(unitPrice),
             lastPriceAt: fields.date,
         })
-        .where(eq(investmentInstruments.id, instrument.id));
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, instrument.id)));
 
     return { eventId: eventRow.id, lotId: lotRow.id };
 }
@@ -952,7 +956,7 @@ export async function recordSell(fields: {
         await db
             .update(investmentLots)
             .set({ remainingQty: String(newRemaining) })
-            .where(eq(investmentLots.id, lot.id));
+            .where(and(ownedBy(investmentLots), eq(investmentLots.id, lot.id)));
         remaining = roundQty(remaining - take);
     }
 
@@ -981,6 +985,7 @@ export async function recordSell(fields: {
     const [eventRow] = await db
         .insert(investmentEvents)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             eventType: 'sell',
             date: fields.date,
@@ -999,7 +1004,7 @@ export async function recordSell(fields: {
             lastPrice: String(unitPrice),
             lastPriceAt: fields.date,
         })
-        .where(eq(investmentInstruments.id, instrument.id));
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, instrument.id)));
 
     return { eventId: eventRow.id, realizedGain };
 }
@@ -1057,6 +1062,7 @@ export async function recordFundInvest(
     const debitFrom = fields.fromPaymentMethod?.trim() || account.name;
 
     const write = async (db: DbExecutor) => {
+        if (fields.linkedExpenseId != null) await requireOwnExpense(fields.linkedExpenseId, db);
         const linkedExpenseId =
             fields.linkedExpenseId ??
             (await insertInvestExpense(db, {
@@ -1074,11 +1080,12 @@ export async function recordFundInvest(
                 lastPrice: String(lastPrice),
                 lastPriceAt: fields.date,
             })
-            .where(eq(investmentInstruments.id, instrument.id));
+            .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, instrument.id)));
 
         const [eventRow] = await db
             .insert(investmentEvents)
             .values({
+                userId: currentUserId(),
                 instrumentId: instrument.id,
                 eventType: 'buy',
                 date: fields.date,
@@ -1134,11 +1141,12 @@ export async function recordFundWithdraw(fields: {
             lastPrice: String(newValue),
             lastPriceAt: fields.date,
         })
-        .where(eq(investmentInstruments.id, instrument.id));
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, instrument.id)));
 
     const [eventRow] = await db
         .insert(investmentEvents)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             eventType: 'sell',
             date: fields.date,
@@ -1180,6 +1188,7 @@ export async function recordDividend(fields: {
     const [eventRow] = await db
         .insert(investmentEvents)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             eventType: 'dividend',
             date: fields.date,
@@ -1226,6 +1235,7 @@ export async function recordInterest(fields: {
     const [eventRow] = await db
         .insert(investmentEvents)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             eventType: 'interest',
             date: fields.date,
@@ -1256,11 +1266,12 @@ export async function recordPriceMark(fields: {
             lastPrice: String(fields.unitPrice),
             lastPriceAt: fields.date,
         })
-        .where(eq(investmentInstruments.id, instrument.id));
+        .where(and(ownedBy(investmentInstruments), eq(investmentInstruments.id, instrument.id)));
 
     const [eventRow] = await db
         .insert(investmentEvents)
         .values({
+            userId: currentUserId(),
             instrumentId: instrument.id,
             eventType: 'price_mark',
             date: fields.date,
@@ -1289,6 +1300,7 @@ export async function accrueFdInterest(
         .from(investmentEvents)
         .where(
             and(
+                ownedBy(investmentEvents),
                 eq(investmentEvents.instrumentId, instrumentId),
                 eq(investmentEvents.eventType, 'interest')
             )
@@ -1322,6 +1334,7 @@ export async function accrueFdInterest(
         .from(investmentEvents)
         .where(
             and(
+                ownedBy(investmentEvents),
                 eq(investmentEvents.instrumentId, instrumentId),
                 eq(investmentEvents.eventType, 'interest'),
                 eq(investmentEvents.date, toDate)
