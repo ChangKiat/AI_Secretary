@@ -16,9 +16,10 @@ indexes. The corresponding Drizzle fields are present in both repositories.
    `SELECT set_config('app.legacy_owner_email', 'owner@example.com', false);`
 5. Run `migrate-data-ownership.sql`. If it stops on a lock timeout, nothing was
    changed; find what is still connected and run it again.
-6. Run `migrate-per-user-names.sql`, then `migrate-health-owner.sql`.
-7. Deploy the `multi-user` branches. Not earlier: their code reads `user_id`, so
-   pages fail without the column.
+6. Run `migrate-per-user-names.sql`, then `migrate-health-owner.sql`. For the mobile
+   server, also run `MobileApp/server/sql/migrate-bill-splits.sql`.
+7. Deploy the `multi-user` branches and the mobile server. Not earlier: their code
+   reads `user_id`, so pages fail without the column.
 
 The migration is transactional,
 rerunnable, and preserves rows with an existing owner assignment.
@@ -28,8 +29,8 @@ Health rows are matched by Telegram ID; tax documents are matched by email.
 A bill split takes its expense's owner, and each share its split's owner.
 Unmatched health/documents remain unassigned for manual review, never silently
 assigned to another person. Optional tax, asset and bill
-split tables are skipped with a notice if absent. Rerun the migration after
-creating a bill split table later; the Dashboard's own scripts add the column.
+split tables are skipped with a notice if absent. If they are
+created later, the Dashboard's and mobile server's own scripts add the column.
 
 Not covered on purpose: `telegram_receipts` is already keyed by Telegram ID, and
 `scheduled_job_runs` / `scheduler_settings` are global until jobs run per user.
@@ -50,7 +51,8 @@ and both throw when there is no current user. Account and category caches, and t
 bot's AI models, are kept per user. `npm run check:ownership` fails on a query that
 forgets its owner; extend its `OWNED` list table by table.
 
-Done: every table with a `user_id`, in the bot and the Dashboard, including the
+Done: every table with a `user_id`, in the bot, the Dashboard and the mobile server
+(`MobileApp/server`, its own copy of the shared code), including the
 salary in `user_settings`. Linked records must be the user's own: an expense's trip,
 an income's or holding buy's expense, a bill's holding, a service item's visit and a
 receipt's tax claim.
@@ -61,9 +63,8 @@ changing Telegram does not touch the data, and an account without Telegram can h
 health data. Anything that still reads by Telegram ID misses the new rows.
 
 Not yet:
-- The mobile server is not scoped at all, and reads health by Telegram ID. Rows it
-  adds have no owner, so scoped apps do not show them. Update it before using it with
-  this version.
+- The mobile server has one access token, which opens the account linked to
+  `TELEGRAM_USER_ID`. More people need their own sign-in there.
 - 3DOffice reads the shared database directly and is not scoped either.
 - The daily jobs work on the owner's data only.
 - The bot's Google Calendar (`GOOGLE_CALENDAR_ID`) is one calendar for everyone.
