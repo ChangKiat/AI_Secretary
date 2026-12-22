@@ -660,7 +660,7 @@ async function routeAndExecute(
             ...routeOptionsBase(),
         });
         // ponytail: flaky planner may ignore image and pick chat; upgrade path = vision-aware classifier
-        if (mediaParts.length > 0 && filterSpecialistDomains(domains).length === 0) {
+        if (mediaParts.length > 0 && !options?.repliedPhoto && filterSpecialistDomains(domains).length === 0) {
             console.log('🧭 Media present but planner chose chat — forcing expense + meal');
             domains = ['expense', 'meal'];
         }
@@ -797,16 +797,27 @@ bot.on(message('text'), async (ctx) => {
             return;
         }
         const repliedPhoto = getRepliedPhoto(ctx.message.reply_to_message);
+        let photo: { buffer: Buffer; part: Awaited<ReturnType<typeof buildFilePart>> } | undefined;
         if (repliedPhoto) {
-            const photoBuffer = await fetchTelegramFile(repliedPhoto.fileId);
+            try {
+                const buffer = await fetchTelegramFile(repliedPhoto.fileId);
+                photo = { buffer, part: await buildFilePart(buffer, repliedPhoto.mimeType) };
+            } catch (error) {
+                // A tracked receipt can still be corrected from its saved records.
+                if (!receiptContext.getStore()?.followup) throw error;
+                console.warn('Replied photo unavailable; using saved record context', error);
+            }
+        }
+        if (repliedPhoto && photo) {
             await routeAndExecute(
                 ctx,
                 userId,
                 userMessage,
-                [await buildFilePart(photoBuffer, repliedPhoto.mimeType)],
+                [photo.part],
                 {
                     photoFileId: repliedPhoto.fileId,
-                    photoBuffer,
+                    photoBuffer: photo.buffer,
+                    isRepliedPhoto: true,
                     photoMimeType: repliedPhoto.mimeType,
                     userCaption: userMessage,
                 },
